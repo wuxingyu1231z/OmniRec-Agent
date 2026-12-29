@@ -140,6 +140,7 @@ class AgentShopResponse(BaseModel):
     items: list[RankedItem] = Field(default_factory=list)
     reply: str
     grounded_sku_verified: bool = True
+    reply_regenerated: bool = False
     grounded_sku_ids: list[str] = Field(default_factory=list)
     rejected_hallucinated_ids: list[str] = Field(default_factory=list)
     latency: StageLatency = Field(default_factory=StageLatency)

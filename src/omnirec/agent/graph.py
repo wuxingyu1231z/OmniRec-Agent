@@ -1,13 +1,14 @@
-"""LangGraph Slow Lane CommerceRecAgent with checkpointing, timeout degradation, and preference sync."""
+"""LangGraph Slow Lane CommerceRecAgent with bounded session state, timeout degradation, and preference sync."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
 from typing import Any, AsyncIterator, TypedDict
 from uuid import uuid4
 
-from langgraph.checkpoint.memory import MemorySaver
+from cachetools import TTLCache
 from langgraph.graph import END, StateGraph
 
 from omnirec.agent.grounding import build_grounded_fallback_reply, verify_grounded_reply
@@ -61,6 +62,7 @@ class ShoppingGraphState(TypedDict, total=False):
     reply: str
     fallback_level: str
     degraded_reasons: list[str]
+    reply_regenerated: bool
     grounded_sku_verified: bool
     grounded_sku_ids: list[str]
     rejected_hallucinated_ids: list[str]
@@ -69,150 +71,100 @@ class ShoppingGraphState(TypedDict, total=False):
     agent_ms: float
 
 
+BETWEEN = re.compile(r"\bbetween\s*\$?(\d+(?:\.\d+)?)\s*(?:and|to|-)\s*\$?(\d+(?:\.\d+)?)")
+MAX_PRICE = re.compile(r"\b(?:under|below|less than|cheaper than|max(?:imum)?|budget(?:\s+of)?|up to)\s*\$?(\d+(?:\.\d+)?)")
+MIN_PRICE = re.compile(r"\b(?:over|above|at least|min(?:imum)?)\s*\$?(\d+(?:\.\d+)?)")
+RATING = re.compile(r"\b(?:rating\s*(?:above|over|>=?)?\s*([0-5](?:\.\d+)?)|(?:at least\s*)?([0-5](?:\.\d+)?)\s*stars?)\b")
+ALLOW_COLOR = re.compile(r"\b(?:allow\s+([a-z]+)|([a-z]+)\s+(?:is\s+)?(?:ok|okay|fine|allowed)(?:\s+now)?)\b")
+FILLER = re.compile(r"\b(?:i need|i want|looking for|please|recommend|suggest|suitable for|make it|"
+                    r"also|keep it|keep|make sure it is|if possible|prefer|instead|actually|now|budget|and)\b")
+
+
 def rule_extract_slots(message: str, known_brands: set[str], prior_slots: ExtractedSlots | None = None) -> ExtractedSlots:
-    """Zero-cost deterministic slot & constraint extractor used both in rule mode and L1 LLM fallback."""
-    lower = message.lower()
+    """Extract constraints independently of routing. A modifier-only turn retains the subject."""
+    lower = message.lower().strip()
+    filters = HardFilters()
+    clear_budget = bool(re.search(r"\b(?:no budget(?: limit)?|remove (?:the )?(?:price limit|budget))\b", lower))
+    text = re.sub(r"\b(?:no budget(?: limit)?|remove (?:the )?(?:price limit|budget))\b", " ", lower)
+    if rating := RATING.search(text):
+        filters.min_rating = min(5.0, float(rating[1] or rating[2]))
+        text = RATING.sub(" ", text)
+    if bounds := BETWEEN.search(text):
+        filters.min_price, filters.max_price = sorted((float(bounds[1]), float(bounds[2])))
+        text = BETWEEN.sub(" ", text)
+    if upper := MAX_PRICE.search(text):
+        filters.max_price = float(upper[1])
+        text = MAX_PRICE.sub(" ", text)
+    if minimum := MIN_PRICE.search(text):
+        filters.min_price = float(minimum[1])
+        text = MIN_PRICE.sub(" ", text)
 
-    # Price bounds
-    max_price: float | None = None
-    min_price: float | None = None
-    m_between = re.search(r"between\s*\$?(\d+(?:\.\d+)?)\s*(?:and|to|-)\s*\$?(\d+(?:\.\d+)?)", lower)
-    if m_between:
-        min_price = float(m_between.group(1))
-        max_price = float(m_between.group(2))
-    else:
-        m_max = re.search(r"(?:under|below|less than|max|budget(?:\s*of)?|up to)\s*\$?(\d+(?:\.\d+)?)", lower)
-        if m_max:
-            max_price = float(m_max.group(1))
-        m_min = re.search(r"(?:over|above|at least|min)\s*\$?(\d+(?:\.\d+)?)", lower)
-        if m_min:
-            min_price = float(m_min.group(1))
+    allowed = {m[1] or m[2] for m in ALLOW_COLOR.finditer(text)}
+    text = ALLOW_COLOR.sub(" ", text)
+    for m in re.finditer(r"\b(?:not|no|without|exclude|avoid)\s+([\w-]+)", text):
+        word = m[1]
+        if word in KNOWN_COLORS:
+            filters.exclude_colors.append(word.replace("grey", "gray"))
+        elif word in known_brands:
+            filters.exclude_brands.append(word)
+        else:
+            continue
+        text = text.replace(m[0], " ")
+    for m in re.finditer(r"\b(?:without|exclude|avoid)\s+([\w-]+(?:\s+[\w-]+)??)(?=\s*(?:,|and\b|for\b|with\b|$))", text):
+        filters.exclude_keywords.append(m[1])
+        text = text.replace(m[0], " ")
 
-    # Rating constraint
-    min_rating: float | None = None
-    m_rat = re.search(r"(?:rating\s*(?:above|over|>=?)\s*|at least\s*)([34](?:\.\d)?)\s*(?:stars?)?", lower)
-    if m_rat:
-        min_rating = float(m_rat.group(1))
+    core = " ".join(re.sub(r"[^\w\s-]", " ", FILLER.sub(" ", text)).split())
+    words = core.split()
+    filters.preferred_colors = sorted({w.replace("grey", "gray") for w in words if w in KNOWN_COLORS})
+    for category, keys in KNOWN_CATEGORIES.items():
+        if any(re.search(rf"\b{re.escape(k)}s?\b", core) for k in keys):
+            filters.categories.append(category)
+    # Product names and compatibility hints often contain brand terms. Keep
+    # incidental matches in retrieval text. Only explicit restrictions are hard.
+    for match in re.finditer(r"\b(?:only(?:\s+brand)?\s+|brand\s*[:=]\s*|brand\s+)([\w.-]+(?:\s+[\w.-]+){0,3})", lower):
+        tokens = match[1].split()
+        for end in range(len(tokens), 0, -1):
+            name = " ".join(tokens[:end]).rstrip(".")
+            if name in known_brands or (end == 1 and match[0].startswith("brand")):
+                filters.include_brands.append(name)
+                break
+    for match in re.finditer(r"\b([\w.-]+)\s+only\b", lower):
+        if match[1] in known_brands:
+            filters.include_brands.append(match[1])
 
-    # Exclusions:
-    # 1) Unambiguous negative prepositions ("without screen protector", "exclude leather", "avoid plastic")
-    # 2) Explicit "not <color/brand>" (avoids false positives on positive English product names like "no show socks" or "no slip mat")
-    exclude_colors: list[str] = []
-    exclude_brands: list[str] = []
-    exclude_keywords: list[str] = []
-    neg_spans: list[str] = []
-    for m_exc in re.finditer(
-        r"\b(?:without|exclude|avoid)\s+([a-z0-9\-]+(?:\s+[a-z0-9\-]+)?)(?=\s*(?:,|and|for|under|below|over|with|$))",
-        lower,
-    ):
-        phrase = m_exc.group(1).strip()
-        neg_spans.append(m_exc.group(0))
-        words_p = phrase.split()
-        first = words_p[0] if words_p else ""
-        if len(words_p) == 1 and first in KNOWN_COLORS:
-            exclude_colors.append("gray" if first == "grey" else first)
-        elif len(words_p) == 1 and first in known_brands:
-            exclude_brands.append(first)
-        elif len(phrase) >= 3 and first not in {"too", "very", "any", "the", "a", "an", "expensive", "heavy", "cheap"}:
-            exclude_keywords.append(phrase)
-
-    for m_not in re.finditer(r"\bnot\s+([a-z0-9\-]+)", lower):
-        tok = m_not.group(1).strip()
-        if tok in KNOWN_COLORS:
-            neg_spans.append(m_not.group(0))
-            exclude_colors.append("gray" if tok == "grey" else tok)
-        elif tok in known_brands:
-            neg_spans.append(m_not.group(0))
-            exclude_brands.append(tok)
-
-    # Positive color & brand preferences
-    preferred_colors: list[str] = []
-    for c in KNOWN_COLORS:
-        norm_c = "gray" if c == "grey" else c
-        if re.search(rf"\b{c}\b", lower) and norm_c not in exclude_colors:
-            preferred_colors.append(norm_c)
-
-    include_brands: list[str] = []
-    for b in known_brands:
-        if len(b) >= 3 and re.search(rf"\b{re.escape(b)}\b", lower) and b not in exclude_brands:
-            include_brands.append(b)
-
-    # Category inference
-    categories: list[str] = []
-    for cat, kws in KNOWN_CATEGORIES.items():
-        if any(kw in lower for kw in kws):
-            categories.append(cat)
-
-    # Soft preferences
-    soft_prefs = [kw for kw in SOFT_PREF_KEYWORDS if kw in lower]
-
-    # Scenario detection
-    scenario = ""
-    m_scen = re.search(r"\bfor\s+([a-z0-9\-\s]{3,30}?)(?:,|\.|under|not|without|$)", lower)
-    if m_scen:
-        scenario = m_scen.group(1).strip()
-
-    # Clean core search query: remove ONLY negative clauses & price clauses while preserving positive intent
-    core = lower
-    for span in neg_spans:
-        core = core.replace(span, " ")
-    core = re.sub(r"\b(?:under|below|less than|over|above|between)\s*\$?\d+(?:\s*(?:and|to|-)\s*\$?\d+)?", " ", core)
-    core = re.sub(r"\b(?:i need|i want|looking for|please|recommend|suggest|suitable for|make it)\b", " ", core)
-    core = re.sub(r"[^a-z0-9\s\-]", " ", core)
-    core = re.sub(r"\s+", " ", core).strip()
-
-    if not core and prior_slots and prior_slots.core_query:
-        core = prior_slots.core_query
-
-    needs_clarification = (not core or len(core) < 3) and not categories and (prior_slots is None or not prior_slots.core_query)
-    clarification_q = (
-        "Could you share what type of product you are looking for and your approximate budget (e.g., wireless headphones under $100)?"
-        if needs_clarification
-        else ""
-    )
-
-    rewrites: list[str] = []
-    raw_clean = re.sub(r"\s+", " ", message.strip().lower())
-    if neg_spans:
-        # When explicit exclusions exist, prioritize positive core_query so dense/BM25 don't match excluded items
-        if core:
-            rewrites.append(core)
-        if soft_prefs and core:
-            rewrites.append(f"{core} {' '.join(soft_prefs[:2])}".strip())
-    else:
-        # Preserve rich original semantics for pretrained BGE bi-encoder + add concise stripped query for BM25
-        if raw_clean:
-            rewrites.append(raw_clean)
-        if core and core != raw_clean:
-            rewrites.append(core)
-    rewrites = list(dict.fromkeys(rewrites))[:3]
-    primary_query = rewrites[0] if rewrites else (core or raw_clean)
-
-    cur_filters = normalize_and_repair_filters(
-        HardFilters(
-            min_price=min_price,
-            max_price=max_price,
-            categories=categories,
-            include_brands=include_brands,
-            exclude_brands=exclude_brands,
-            exclude_keywords=exclude_keywords,
-            exclude_colors=exclude_colors,
-            preferred_colors=preferred_colors,
-            min_rating=min_rating,
-            in_stock_only=True,
-        )
-    )
-    merged_filters = merge_filters(prior_slots.filters if prior_slots else None, cur_filters)
-
-    merged_soft = list(dict.fromkeys((prior_slots.soft_preferences if prior_slots else []) + soft_prefs))
+    prior = prior_slots
+    if (prior and prior.filters.categories and filters.categories
+            and set(prior.filters.categories).isdisjoint(filters.categories)):
+        prior = None
+    soft = [kw for kw in SOFT_PREF_KEYWORDS if kw in core]
+    subject = core
+    for modifier in soft + filters.preferred_colors + filters.include_brands:
+        subject = re.sub(rf"\b{re.escape(modifier)}\b", " ", subject)
+    follow_up = bool(prior and prior.core_query and not subject.strip())
+    if follow_up:
+        core = prior.core_query
+    merged = merge_filters(prior.filters if prior else None, filters)
+    if filters.include_brands:
+        merged.include_brands = list(dict.fromkeys(filters.include_brands))
+    if clear_budget:
+        merged.min_price, merged.max_price = filters.min_price, filters.max_price
+    merged.exclude_colors = [c for c in merged.exclude_colors if c not in allowed]
+    merged.preferred_colors = [c for c in merged.preferred_colors if c not in merged.exclude_colors]
+    merged.include_brands = [b for b in merged.include_brands if b not in merged.exclude_brands]
+    conflict = (merged.min_price is not None and merged.max_price is not None
+                and merged.min_price > merged.max_price)
+    question = ""
+    if conflict:
+        question = "The price bounds conflict. Which price range should I use?"
+    elif not core:
+        question = "What type of product are you looking for?"
+    scenario = re.search(r"\bfor\s+([a-z0-9 -]{3,30})", core)
     return ExtractedSlots(
-        core_query=primary_query or (categories[0] if categories else message.strip()),
-        rewritten_queries=rewrites,
-        filters=merged_filters,
-        usage_scenario=scenario or (prior_slots.usage_scenario if prior_slots else ""),
-        soft_preferences=merged_soft,
-        needs_clarification=needs_clarification,
-        clarification_question=clarification_q,
+        core_query=core, rewritten_queries=[core] if core else [], filters=merged,
+        usage_scenario=scenario[1].strip() if scenario else (prior.usage_scenario if prior else ""),
+        soft_preferences=list(dict.fromkeys((prior.soft_preferences if prior else []) + soft)),
+        needs_clarification=bool(question), clarification_question=question,
     )
 
 
@@ -235,10 +187,10 @@ class CommerceRecAgent:
         self.chaos = chaos
         self.known_brands = {b.lower() for b in known_brands if b}
 
-        # Session state & request idempotency ledger
-        self._session_slots: dict[str, ExtractedSlots] = {}
-        self._idempotency_cache: dict[str, AgentShopResponse] = {}
-        self._checkpointer = MemorySaver()
+        # A single bounded store owns conversation state. Graph runs are stateless.
+        self._session_slots = TTLCache(maxsize=4096, ttl=settings.agent.session_ttl_seconds)
+        self._idempotency_cache = TTLCache(maxsize=4096, ttl=settings.agent.session_ttl_seconds)
+        self._session_locks = [asyncio.Lock() for _ in range(256)]
         self._graph = self._compile_graph()
 
     async def _llm_extract_slots(self, message: str, prior_slots: ExtractedSlots | None) -> tuple[ExtractedSlots, dict[str, int]]:
@@ -267,7 +219,12 @@ class CommerceRecAgent:
                 m = re.search(r"\{.*\}", content, re.S)
                 parsed = json.loads(m.group(0) if m else content)
                 raw_filters = normalize_and_repair_filters(parsed.get("filters") or {})
-                merged = merge_filters(prior_slots.filters if prior_slots else None, raw_filters)
+                # The model may enrich a request but cannot remove explicit constraints.
+                rules = rule_extract_slots(message, self.known_brands, prior_slots)
+                merged = merge_filters(raw_filters, rules.filters)
+                if rules.filters.categories:
+                    merged.categories = rules.filters.categories
+                merged.include_brands = rules.filters.include_brands
                 slots = ExtractedSlots(
                     core_query=str(parsed.get("core_query") or message),
                     rewritten_queries=list(parsed.get("rewritten_queries") or [])[: self.settings.agent.max_query_rewrites],
@@ -286,7 +243,7 @@ class CommerceRecAgent:
 
             # Deterministic rule mode (zero-cost CI / load test / offline demo)
             slots = rule_extract_slots(message, self.known_brands, prior_slots)
-            usage = {"prompt_tokens": max(32, len(message.split()) * 4), "completion_tokens": 48}
+            usage = {"prompt_tokens": 0, "completion_tokens": 0}
             return slots, usage
 
         return await self.llm_breaker.call(_call_llm, timeout_ms=self.settings.sla.agent_step_timeout_ms)
@@ -317,8 +274,7 @@ class CommerceRecAgent:
                     for it in items[:5]
                 ]
                 prompt = (
-                    "You are an e-commerce shopping advisor. Recommend from ONLY these verified catalog items "
-                    "and cite exact [product_id] tags. Never invent any SKU or price.\n"
+                    "Select from these items. Output only [product_id] tags in preferred order, without prose.\n"
                     f"User constraints: {slots.model_dump_json()}\n"
                     f"Verified candidates: {json.dumps(catalog_ctx, ensure_ascii=False)}"
                 )
@@ -331,7 +287,7 @@ class CommerceRecAgent:
                 return str(resp.content), usage
 
             reply = build_grounded_fallback_reply(query, items, degraded=False)
-            return reply, {"prompt_tokens": 64, "completion_tokens": 96}
+            return reply, {"prompt_tokens": 0, "completion_tokens": 0}
 
         return await self.llm_breaker.call(_call_llm, timeout_ms=self.settings.sla.agent_step_timeout_ms)
 
@@ -434,19 +390,23 @@ class CommerceRecAgent:
             grounding = verify_grounded_reply(raw_reply, items, slots.core_query)
 
             # Sync structured preferences back to Online Feature Store (closed loop!)
-            await self.feature_store.upsert_agent_preferences(
-                state["user_id"],
-                {
-                    "preferred_brands": slots.filters.include_brands,
-                    "preferred_colors": slots.filters.preferred_colors,
-                    "soft_preferences": slots.soft_preferences,
-                    "last_budget_max": slots.filters.max_price,
-                },
-            )
+            try:
+                await self.feature_store.upsert_agent_preferences(
+                    state["user_id"],
+                    {
+                        "preferred_brands": slots.filters.include_brands,
+                        "preferred_colors": slots.filters.preferred_colors,
+                        "soft_preferences": slots.soft_preferences,
+                        "last_budget_max": slots.filters.max_price,
+                    },
+                )
+            except Exception as exc:
+                reasons.append(f"preference_write_failed:{type(exc).__name__}")
 
             elapsed = (time.perf_counter() - t0) * 1000.0
             return {
                 "reply": grounding.safe_reply,
+                "reply_regenerated": grounding.regenerated,
                 "grounded_sku_verified": grounding.verified,
                 "grounded_sku_ids": grounding.grounded_sku_ids,
                 "rejected_hallucinated_ids": grounding.rejected_hallucinated_ids,
@@ -463,39 +423,60 @@ class CommerceRecAgent:
         graph.add_edge("parse_intent", "retrieve_fast_lane")
         graph.add_edge("retrieve_fast_lane", "synthesize_and_ground")
         graph.add_edge("synthesize_and_ground", END)
-        return graph.compile(checkpointer=self._checkpointer)
+        return graph.compile()
 
     async def shop(self, req: AgentShopRequest) -> AgentShopResponse:
+        if req.user_id == "guest" and req.session_id == "default-session":
+            req = req.model_copy(update={"session_id": uuid4().hex})
+        key = (req.user_id, req.session_id)
+        async with self._session_locks[hash(key) % len(self._session_locks)]:
+            return await self._shop_locked(req, key)
+
+    async def _shop_locked(self, req: AgentShopRequest, key: tuple[str, str]) -> AgentShopResponse:
         trace_id = TRACE_ID_CTX.get()
         if trace_id == "-":
             trace_id = uuid4().hex[:16]
         request_id = req.request_id or uuid4().hex[:16]
 
         # Idempotent replay by request_id (ported from AgentChat RunService)
-        idem_key = f"{req.user_id}:{request_id}"
+        idem_key = (*key, request_id)
         if req.request_id and idem_key in self._idempotency_cache:
             cached_resp = self._idempotency_cache[idem_key].model_copy(deep=True)
             cached_resp.trace_id = trace_id
             return cached_resp
 
         t0 = time.perf_counter()
-        prior_slots = self._session_slots.get(req.session_id)
+        prior_slots = self._session_slots.get(key)
         decision = route_intent(req.message, has_prior_session=prior_slots is not None, force_lane=req.force_lane)
+
+        slots = rule_extract_slots(req.message, self.known_brands, prior_slots)
+        if slots.needs_clarification:
+            self._session_slots[key] = slots
+            resp = AgentShopResponse(
+                trace_id=trace_id, session_id=req.session_id, request_id=request_id, lane=decision.lane,
+                fallback_level=FallbackLevel.L0_FULL, slots=slots, reply=slots.clarification_question,
+                latency=StageLatency(total_ms=(time.perf_counter() - t0) * 1000))
+            if req.request_id:
+                self._idempotency_cache[idem_key] = resp
+            return resp
 
         # Fast-lane short-circuit for simple head queries (saves LLM latency & tokens!)
         if decision.lane == LaneType.FAST:
             serve_resp = await self.mixer.serve(
                 ServeRequest(
                     user_id=req.user_id,
-                    query=req.message,
+                    query=slots.core_query,
+                    filters=slots.filters,
+                    soft_preferences={"preferred_colors": slots.filters.preferred_colors,
+                                      "soft_preferences": slots.soft_preferences},
                     top_k=req.top_k,
                     enable_ads=req.enable_ads,
                     enable_mmr=True,
                 ),
                 endpoint="/v1/agent/shop:fast_direct",
             )
-            slots = ExtractedSlots(core_query=req.message.strip(), rewritten_queries=[req.message.strip()])
-            reply = build_grounded_fallback_reply(req.message, serve_resp.items, degraded=False)
+            self._session_slots[key] = slots
+            reply = build_grounded_fallback_reply(slots.core_query, serve_resp.items, degraded=False)
             total_ms = (time.perf_counter() - t0) * 1000.0
             serve_resp.latency.total_ms = round(total_ms, 3)
             resp = AgentShopResponse(
@@ -538,11 +519,10 @@ class CommerceRecAgent:
             "token_usage": {"prompt_tokens": 0, "completion_tokens": 0},
             "agent_ms": 0.0,
         }
-        config = {"configurable": {"thread_id": req.session_id}}
-        final_state = await self._graph.ainvoke(initial_state, config=config)
+        final_state = await self._graph.ainvoke(initial_state)
 
         slots = ExtractedSlots.model_validate(final_state["slots"])
-        self._session_slots[req.session_id] = slots
+        self._session_slots[key] = slots
         items = [RankedItem.model_validate(d) for d in (final_state.get("items") or [])]
         fast_lat = final_state.get("fast_latency") or {}
         total_ms = guard.elapsed_ms
@@ -577,6 +557,7 @@ class CommerceRecAgent:
             slots=slots,
             items=items,
             reply=str(final_state.get("reply") or ""),
+            reply_regenerated=bool(final_state.get("reply_regenerated", False)),
             grounded_sku_verified=bool(final_state.get("grounded_sku_verified", True)),
             grounded_sku_ids=list(final_state.get("grounded_sku_ids") or []),
             rejected_hallucinated_ids=list(final_state.get("rejected_hallucinated_ids") or []),

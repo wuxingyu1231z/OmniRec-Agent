@@ -85,17 +85,18 @@ class SearchRecMixer:
         trace_id: str,
         reasons: list[str],
         t_start: float,
+        profile: UserOnlineProfile | None = None,
     ) -> ServeResponse:
-        pids = self.recall_engine.get_static_fallback_pids(req.filters.categories, top_k=req.top_k * 2)
+        # An empty intersection is a legitimate result, not a dependency failure.
+        empty = {"all_filtered_l3_backfill", "negative_cache_hit"}.intersection(reasons)
+        pids = [] if empty else self.recall_engine.get_static_fallback_pids(req.filters.categories, top_k=50)
+        candidates = [{"product_id": pid, "product": self.products_map[pid]}
+                      for pid in pids if pid in self.products_map]
+        safe = apply_hard_filters(candidates, req.filters, profile or self.feature_store.local_profile(req.user_id),
+                                  self.feature_store, self.settings.ads.freq_cap_per_user)
         items: list[RankedItem] = []
-        for pid in pids:
-            prod = self.products_map.get(pid)
-            if not prod:
-                continue
-            if req.filters.max_price is not None and float(prod.get("price", 0.0)) > req.filters.max_price:
-                continue
-            if req.filters.min_price is not None and float(prod.get("price", 0.0)) < req.filters.min_price:
-                continue
+        for cand in safe:
+            pid, prod = cand["product_id"], cand["product"]
             items.append(
                 RankedItem(
                     product_id=pid,
@@ -147,7 +148,10 @@ class SearchRecMixer:
             user_prof = await self.feature_store.get_user_profile(req.user_id)
         except Exception as exc:
             degraded_reasons.append(f"feature_store_failed:{type(exc).__name__}")
-            user_prof = UserOnlineProfile(user_id=req.user_id)
+            # Do not use stale history for I2I after a hydration failure.
+            local = self.feature_store.local_profile(req.user_id)
+            user_prof = UserOnlineProfile(user_id=req.user_id, disliked_ids=local.disliked_ids,
+                                          ad_impressions=local.ad_impressions)
             fallback_level = FallbackLevel.L2_LITE_RANK
         hydrate_ms = (time.perf_counter() - t_h) * 1000.0
 
@@ -180,8 +184,8 @@ class SearchRecMixer:
         has_organic = any(any(src != "ads" for src in c.sources) for c in recalled)
         if not recalled or not has_organic:
             if degraded_reasons:
-                return self._build_l3_static_response(req, trace_id, degraded_reasons + ["empty_organic_recall_l3"], t0)
-            return self._build_l3_static_response(req, trace_id, ["zero_recall_static_backfill"], t0)
+                return self._build_l3_static_response(req, trace_id, degraded_reasons + ["empty_organic_recall_l3"], t0, user_prof)
+            return self._build_l3_static_response(req, trace_id, ["zero_recall_static_backfill"], t0, user_prof)
 
         # Stage 3: Candidate Hydration & Hard Filter
         t_f = time.perf_counter()
@@ -212,7 +216,7 @@ class SearchRecMixer:
         filter_ms = (time.perf_counter() - t_f) * 1000.0
 
         if not filtered:
-            return self._build_l3_static_response(req, trace_id, degraded_reasons + ["all_filtered_l3_backfill"], t0)
+            return self._build_l3_static_response(req, trace_id, degraded_reasons + ["all_filtered_l3_backfill"], t0, user_prof)
 
         # Stage 4: Unified FG Feature Extraction & ONNX Runtime Batch Scoring
         t_s = time.perf_counter()
@@ -308,13 +312,14 @@ class SearchRecMixer:
         try:
             if req.use_cache:
                 cache_key = self.cache.build_key(
-                    "serve",
+                    "serve-v2",
                     {
                         "user_id": req.user_id,
                         "query": req.query.strip().lower(),
                         "rewritten": [q.strip().lower() for q in req.rewritten_queries],
                         "top_k": req.top_k,
                         "filters": req.filters.model_dump(),
+                        "preferences": req.soft_preferences,
                         "enable_ads": req.enable_ads,
                         "enable_mmr": req.enable_mmr,
                     },

@@ -107,4 +107,5 @@ def merge_filters(previous: HardFilters | None, current: HardFilters) -> HardFil
         if cur[list_k]:
             combined = list(dict.fromkeys(merged[list_k] + cur[list_k]))
             merged[list_k] = combined
-    return normalize_and_repair_filters(merged)
+    # Never silently swap old and new bounds across turns. The caller asks for clarification.
+    return HardFilters.model_validate(merged)

@@ -1,0 +1,9 @@
+{
+  "model": "DIN-MMoE-ESMM-ONNX",
+  "device_used": "cuda",
+  "epochs": 10,
+  "test_ctr_auc": 0.58015,
+  "test_ctcvr_auc": 0.56667,
+  "onnx_max_abs_diff": 6.109476089477539e-07,
+  "onnx_batch100_avg_ms": 2.0021
+}

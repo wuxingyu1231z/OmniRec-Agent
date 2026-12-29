@@ -75,6 +75,10 @@ class OnlineFeatureStore:
             await self._redis.close()
             self._redis = None
 
+    def local_profile(self, user_id: str) -> UserOnlineProfile:
+        """Honor locally known dislikes even when remote hydration fails."""
+        return self._users.get(user_id) or UserOnlineProfile(user_id=user_id)
+
     async def get_user_profile(self, user_id: str) -> UserOnlineProfile:
         if self.chaos:
             await self.chaos.maybe_inject("feature_store")

@@ -1,24 +1,19 @@
-"""Agent4Rec / ShopAgent-style Automated Multi-Turn E-Commerce User Simulator Evaluation.
-
-Measures:
-  - Constraint Satisfaction Rate (price <= max_price, excluded color/brand respected)
-  - Grounded SKU Rate (100% real catalog IDs, 0% hallucinated SKUs)
-  - Multi-Turn Conversion Rate (user simulator accepts/converts when constraints met)
-  - Average Turns & Latency
-"""
+"""Controlled two-turn regression suite. Simulated tasks do not measure conversion."""
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from omnirec.agent.grounding import verify_grounded_reply
 from omnirec.app_state import create_runtime
-from omnirec.schemas.models import AgentShopRequest, FeedbackEvent
+from omnirec.schemas.models import AgentShopRequest, FeedbackEvent, HardFilters, ServeRequest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,85 +55,108 @@ def build_scenarios(n: int = 50) -> list[SimScenario]:
     return out
 
 
-async def run_simulator(data_dir: Path | None = None, num_scenarios: int = 50) -> dict[str, Any]:
-    base = data_dir or (PROJECT_ROOT / "data")
-    runtime = create_runtime()
-    await runtime.startup(data_dir=base)
-    assert runtime.agent is not None
+# Independent title checks prevent broad category hits from counting as the requested product.
+SUBJECTS = {
+    "audio": r"headphones?|headsets?|earbuds?",
+    "outdoor": r"backpack|rucksack",
+    "electronics": r"keyboard",
+    "home": r"air purifier|air cleaner",
+    "fitness": r"yoga mat|smart ?watch",
+    "kitchen": r"skillet|kettle",
+}
 
-    scenarios = build_scenarios(num_scenarios)
-    total_items_checked = 0
-    constraint_satisfied_items = 0
-    grounded_sessions = 0
-    hallucination_rejections = 0
-    converted_sessions = 0
-    latencies_ms: list[float] = []
-    tokens_per_session: list[int] = []
 
-    for sc in scenarios:
-        sess_id = f"eval_{sc.scenario_id}"
-        # Turn 1
-        r1 = await runtime.agent.shop(
-            AgentShopRequest(user_id=sc.user_id, session_id=sess_id, message=sc.turn1_message, top_k=6, force_lane="agent")
-        )
-        # Simulate user clicking first returned item to trigger real-time feedback closure
-        if r1.items:
-            top_item = r1.items[0]
-            await runtime.feature_store.record_feedback(
-                FeedbackEvent(user_id=sc.user_id, product_id=top_item.product_id, event_type="click", query=sc.turn1_message),
-                runtime.products_map.get(top_item.product_id),
-            )
+async def probes(runtime):
+    async def ask(uid, sid, text, lane="auto"):
+        return await runtime.agent.shop(AgentShopRequest(
+            user_id=uid, session_id=sid, message=text, enable_ads=False, force_lane=lane))
 
-        # Turn 2: tightened budget follow-up (tests stateful LangGraph slot merging!)
-        r2 = await runtime.agent.shop(
-            AgentShopRequest(user_id=sc.user_id, session_id=sess_id, message=sc.turn2_followup, top_k=6, force_lane="agent")
-        )
-
-        latencies_ms.extend([r1.latency.total_ms, r2.latency.total_ms])
-        tokens_per_session.append(
-            r1.token_usage["prompt_tokens"]
-            + r1.token_usage["completion_tokens"]
-            + r2.token_usage["prompt_tokens"]
-            + r2.token_usage["completion_tokens"]
-        )
-        hallucination_rejections += len(r1.rejected_hallucinated_ids) + len(r2.rejected_hallucinated_ids)
-
-        all_real = all(it.product_id in runtime.products_map for it in (r1.items + r2.items))
-        if r1.grounded_sku_verified and r2.grounded_sku_verified and all_real:
-            grounded_sessions += 1
-
-        # Verify Turn 2 hard constraints
-        session_valid_hits = 0
-        for it in r2.items:
-            total_items_checked += 1
-            price_ok = it.price <= sc.expected_max_price
-            color_ok = (sc.expected_excluded_color is None) or (it.color.lower() != sc.expected_excluded_color.lower())
-            if price_ok and color_ok:
-                constraint_satisfied_items += 1
-                session_valid_hits += 1
-
-        if session_valid_hits >= 1:
-            converted_sessions += 1
-
-    await runtime.shutdown()
-
-    report = {
-        "num_scenarios": num_scenarios,
-        "turns_per_scenario": 2,
-        "constraint_satisfaction_rate": round(constraint_satisfied_items / max(total_items_checked, 1), 4),
-        "grounded_sku_session_rate": round(grounded_sessions / max(num_scenarios, 1), 4),
-        "hallucinated_skus_intercepted": hallucination_rejections,
-        "multi_turn_conversion_rate": round(converted_sessions / max(num_scenarios, 1), 4),
-        "p50_turn_latency_ms": round(float(np.percentile(latencies_ms, 50)), 2),
-        "p95_turn_latency_ms": round(float(np.percentile(latencies_ms, 95)), 2),
-        "avg_estimated_tokens_per_session": round(float(np.mean(tokens_per_session)), 1),
+    budget = await ask("budget", "budget", "headphones under $20")
+    first = await ask("same", "budget2", "wireless headphones")
+    second = await ask("same", "budget2", "under $25 please")
+    await ask("user_a", "default-session", "headphones under $70 not black", "agent")
+    other = await ask("user_b", "default-session", "wireless earbuds", "agent")
+    empty = await runtime.mixer.serve(ServeRequest(user_id="empty", query="keyboard", enable_ads=False,
+        use_cache=False, filters=HardFilters(include_brands=["impossible-audit-brand-123"])))
+    item = first.items[0]
+    checked = verify_grounded_reply(f"[{item.product_id}] costs $99999.00", first.items, "headphones")
+    return {
+        "checks": {
+            "budget_or_explicit_no_result": budget.slots.filters.max_price == 20
+                and all(it.price <= 20 for it in budget.items)
+                and bool(budget.items or "could not find" in budget.reply),
+            "subject_and_bound": "headphone" in second.slots.core_query and second.slots.filters.max_price == 25
+                and all(it.price <= 25 for it in second.items),
+            "user_isolation": other.slots.filters.max_price is None and not other.slots.filters.exclude_colors,
+            "no_unrelated_backfill": not empty.items,
+            "catalog_price": "99999" not in checked.safe_reply and f"${item.price:.2f}" in checked.safe_reply,
+        },
+        "budget_prices": [it.price for it in budget.items],
+        "followup_query": second.slots.core_query,
+        "followup_prices": [it.price for it in second.items],
+        "user_b_max_price": other.slots.filters.max_price,
+        "user_b_excludes": other.slots.filters.exclude_colors,
+        "impossible_brand_items": len(empty.items),
     }
-    return report
+
+
+async def run_simulator(data_dir: Path | None = None, num_scenarios: int = 50, lane: str = "auto") -> dict[str, Any]:
+    if num_scenarios < 1:
+        raise ValueError("Need at least one scenario")
+    runtime = create_runtime()
+    if runtime.settings.cache.redis_url or runtime.settings.agent.llm_mode != "rule":
+        raise ValueError("Run this deterministic regression suite in rule mode without Redis")
+    await runtime.startup(data_dir=data_dir or PROJECT_ROOT / "data")
+    scenarios = build_scenarios(num_scenarios)
+    pages, lats = [], []
+    try:
+        diagnostics = await probes(runtime)
+        for sc in scenarios:
+            def request(text):
+                return AgentShopRequest(user_id=sc.user_id, session_id=sc.scenario_id,
+                                        message=text, top_k=6, force_lane=lane, enable_ads=False)
+
+            r1 = await runtime.agent.shop(request(sc.turn1_message))
+            if r1.items:
+                pid = r1.items[0].product_id
+                await runtime.feature_store.record_feedback(
+                    FeedbackEvent(user_id=sc.user_id, product_id=pid, event_type="click"), runtime.products_map[pid])
+            r2 = await runtime.agent.shop(request(sc.turn2_followup))
+            lats.extend([r1.latency.total_ms, r2.latency.total_ms])
+            items = r2.items
+            n_valid = sum(it.price <= sc.expected_max_price and
+                          sc.expected_excluded_color not in re.findall("[a-z]+", it.color.lower()) for it in items)
+            category_ok = bool(items) and all(it.category == sc.expected_category for it in items)
+            title_hit = any(re.search(SUBJECTS[sc.expected_category], it.title, re.I) for it in items[:3])
+            pages.append(dict(category=sc.expected_category, n=len(items), valid=n_valid,
+                              second_lane=r2.lane.value, category_ok=category_ok, title_hit=title_hit,
+                              success=category_ok and title_hit and n_valid == len(items),
+                              known_ids=bool(items) and all(it.product_id in runtime.products_map for it in items)))
+    finally:
+        await runtime.shutdown()
+
+    def count(key):
+        return sum(int(p[key]) for p in pages)
+
+    return {
+        "protocol": "v2 rule, no ads, simulated click on first result; second turn only; no conversion labels",
+        "lane": lane, "scenarios": len(pages), "distinct_templates": len(set(s.turn1_message for s in scenarios)),
+        "probes": diagnostics, "empty_pages": sum(p["n"] == 0 for p in pages),
+        "nonempty_known_id_pages": count("known_ids"), "total_items": count("n"),
+        "item_budget_color_rate": count("valid") / count("n") if count("n") else None,
+        "all_items_category_pages": count("category_ok"), "subject_hit_at_3_pages": count("title_hit"),
+        "successful_pages": count("success"), "task_success_rate": count("success") / len(pages),
+        "per_category": {cat: [sum(p["success"] for p in pages if p["category"] == cat),
+                               sum(p["category"] == cat for p in pages)] for cat in SUBJECTS},
+        "slow_second_turns": sum(p["second_lane"] == "slow_agent" for p in pages),
+        "p95_turn_latency_ms": float(np.percentile(lats, 95)),
+    }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run multi-turn shopping simulator evaluation.")
     parser.add_argument("--data-dir", type=str, default=None)
+    parser.add_argument("--lane", choices=["auto", "fast", "agent"], default="auto")
     parser.add_argument("--scenarios", type=int, default=50)
     parser.add_argument("--output", type=str, default=str(PROJECT_ROOT / "eval" / "reports" / "simulator_latest.json"))
     args = parser.parse_args()

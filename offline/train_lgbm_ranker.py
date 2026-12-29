@@ -27,6 +27,15 @@ from offline.feature_engineering import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+def validation_mask(train: pd.DataFrame, seed: int = 42) -> np.ndarray:
+    """Select whole queries for early stopping, independent of input row order."""
+    ids = np.unique(train["query_id"])
+    if len(ids) < 2:
+        raise ValueError("LambdaRank requires at least two training queries")
+    chosen = np.random.default_rng(seed).choice(ids, size=max(1, len(ids) // 5), replace=False)
+    return train["query_id"].isin(chosen).to_numpy()
+
+
 def build_feature_matrix(
     examples_df: pd.DataFrame,
     products_map: dict[str, dict[str, Any]],
@@ -42,7 +51,11 @@ def build_feature_matrix(
     unique_queries = examples_df["query"].unique().tolist()
     q_embs = encoder.encode(unique_queries)
     q_emb_map = {q: q_embs[i] for i, q in enumerate(unique_queries)}
-    q_bm25_map: dict[str, np.ndarray] = {q: bm25.get_scores(tokenize(q)) for q in unique_queries}
+    # Only score the judged pairs, without a queries x catalog allocation.
+    bm25_scores = np.zeros(len(examples_df), dtype=np.float64)
+    for q, rows in examples_df.groupby("query", sort=False).indices.items():
+        doc_ids = [pid_to_idx[str(pid)] for pid in examples_df["product_id"].iloc[rows]]
+        bm25_scores[rows] = bm25.get_batch_scores(tokenize(q), doc_ids)
 
     feat_dicts: list[dict[str, float]] = []
     emb_dim = int(embeddings.shape[1])
@@ -58,7 +71,7 @@ def build_feature_matrix(
         user = users_map.get(uid, {"recent_item_ids": [], "cat_affinity": {}, "brand_affinity": {}, "avg_price": 60.0})
 
         p_idx = pid_to_idx.get(pid)
-        bm25_s = float(q_bm25_map[query][p_idx]) if p_idx is not None else 0.0
+        bm25_s = float(bm25_scores[row_i])
         p_vec = embeddings[p_idx] if p_idx is not None else np.zeros(emb_dim, dtype=np.float32)
         dense_cos = float(np.dot(q_emb_map[query], p_vec))
         cand_embs[row_i] = p_vec
@@ -97,7 +110,7 @@ def _group_ndcg(df: pd.DataFrame, scores: np.ndarray, k: int = 10) -> float:
     for _, grp in tmp.groupby("query_id"):
         if len(grp) < 2 or grp["esci_gain"].max() <= 0:
             continue
-        ndcgs.append(float(ndcg_score([grp["esci_gain"].to_numpy()], [grp["score"].to_numpy()], k=k)))
+        ndcgs.append(float(ndcg_score([2 ** grp["esci_gain"].to_numpy() - 1], [grp["score"].to_numpy()], k=k)))
     return float(np.mean(ndcgs)) if ndcgs else 0.0
 
 
@@ -125,17 +138,18 @@ def train_and_export_lgbm(data_dir: Path | None = None) -> dict[str, Any]:
     pid_to_idx = {pid: i for i, pid in enumerate(pid_order)}
 
     X_train, _, _, _ = build_feature_matrix(train_df, products_map, users_map, bm25_bundle, encoder, embeddings, pid_to_idx, spec)
-    X_test, _, _, _ = build_feature_matrix(test_df, products_map, users_map, bm25_bundle, encoder, embeddings, pid_to_idx, spec)
 
     y_train = train_df["esci_gain"].to_numpy(dtype=np.int32)
-    y_test = test_df["esci_gain"].to_numpy(dtype=np.int32)
+    is_dev = validation_mask(train_df)
+    if set(train_df.query_id) & set(test_df.query_id):
+        raise ValueError("Query ID leakage between train and test")
+    fit_groups = train_df[~is_dev].groupby("query_id").size().to_numpy()
+    dev_groups = train_df[is_dev].groupby("query_id").size().to_numpy()
     train_groups = train_df.groupby("query_id", sort=True).size().to_numpy()
-    test_groups = test_df.groupby("query_id", sort=True).size().to_numpy()
 
     ranker = lgb.LGBMRanker(
         objective="lambdarank",
         metric="ndcg",
-        eval_at=[5, 10],
         n_estimators=300,
         learning_rate=0.03,
         num_leaves=31,
@@ -150,14 +164,20 @@ def train_and_export_lgbm(data_dir: Path | None = None) -> dict[str, Any]:
         verbose=-1,
     )
     ranker.fit(
-        X_train,
-        y_train,
-        group=train_groups,
-        eval_set=[(X_test, y_test)],
-        eval_group=[test_groups],
-        callbacks=[lgb.early_stopping(35, verbose=False)],
+        X_train[~is_dev], y_train[~is_dev], group=fit_groups,
+        eval_set=[(X_train[is_dev], y_train[is_dev])], eval_group=[dev_groups],
+        eval_at=[10], callbacks=[lgb.early_stopping(35, verbose=False)],
     )
+    best_iteration = ranker.best_iteration_ or ranker.n_estimators
+    # Freeze the iteration count, then fit all training queries before final evaluation.
+    ranker.set_params(n_estimators=best_iteration)
+    ranker.fit(X_train, y_train, group=train_groups, eval_at=[10])
+    split = {"fit": train_df.loc[~is_dev, "query_id"].unique().tolist(),
+             "dev": train_df.loc[is_dev, "query_id"].unique().tolist(),
+             "test": test_df.query_id.unique().tolist()}
+    (model_dir / "splits.json").write_text(json.dumps(split), encoding="utf-8")
 
+    X_test, _, _, _ = build_feature_matrix(test_df, products_map, users_map, bm25_bundle, encoder, embeddings, pid_to_idx, spec)
     native_preds = ranker.predict(X_test).astype(np.float32)
     native_ndcg10 = _group_ndcg(test_df, native_preds, k=10)
     bm25_ndcg10 = _group_ndcg(test_df, X_test[:, 0], k=10)
@@ -196,7 +216,10 @@ def train_and_export_lgbm(data_dir: Path | None = None) -> dict[str, Any]:
         "encoder_type": getattr(encoder, "encoder_type", "svd"),
         "embedding_dim": int(embeddings.shape[1]),
         "num_features": spec.num_dense_features,
-        "best_iteration": int(ranker.best_iteration_ or ranker.n_estimators),
+        "best_iteration": int(best_iteration),
+        "ndcg_protocol": "judged pairs only, gains 7/3/1/0, average ties, k=10",
+        "validation": "20% training query IDs, seed 42, refit all train",
+        "queries": {name: len(ids) for name, ids in split.items()},
         "test_bm25_ndcg_at_10": round(bm25_ndcg10, 5),
         "test_dense_ndcg_at_10": round(dense_ndcg10, 5),
         "test_lgbm_ndcg_at_10": round(native_ndcg10, 5),

@@ -91,7 +91,8 @@ with tab_eval:
     if not reports_dir.exists():
         st.info("No evaluation reports found yet. Run eval/offline_ablation.py and eval/chaos_benchmark.py first.")
     else:
-        for fname in ["ablation_latest.json", "simulator_latest.json", "chaos_latest.json"]:
+        for fname in ["week1/ablation.json", "week1/simulator_before.json", "week1/simulator_after.json",
+                      "week1/chaos.json", "ablation_latest.json", "simulator_latest.json", "chaos_latest.json"]:
             fpath = reports_dir / fname
             if fpath.exists():
                 st.markdown(f"### {fname}")

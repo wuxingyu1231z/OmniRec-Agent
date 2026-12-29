@@ -53,6 +53,7 @@ ads:
   freq_cap_per_user: 3
 
 agent:
+  session_ttl_seconds: 1800
   llm_mode: "rule" # "rule" (deterministic zero-cost) or "openai"
   llm_base_url: "https://api.openai.com/v1"
   llm_model: "gpt-4o-mini"

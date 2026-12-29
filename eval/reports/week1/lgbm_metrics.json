@@ -1,0 +1,21 @@
+{
+  "model": "LightGBM-LambdaRank-ONNX",
+  "feature_spec_version": "1.0.0",
+  "encoder_type": "bge",
+  "embedding_dim": 384,
+  "num_features": 18,
+  "best_iteration": 35,
+  "ndcg_protocol": "judged pairs only, gains 7/3/1/0, average ties, k=10",
+  "validation": "20% training query IDs, seed 42, refit all train",
+  "queries": {
+    "fit": 1500,
+    "dev": 375,
+    "test": 625
+  },
+  "test_bm25_ndcg_at_10": 0.78458,
+  "test_dense_ndcg_at_10": 0.80593,
+  "test_lgbm_ndcg_at_10": 0.79847,
+  "ndcg10_lift_over_bm25": 0.01389,
+  "onnx_max_abs_diff": 1.1920928955078125e-07,
+  "onnx_batch100_avg_ms": 0.0766
+}

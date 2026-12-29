@@ -1,0 +1,73 @@
+{
+  "protocol": "v2 rule, no ads, simulated click on first result; second turn only; no conversion labels",
+  "lane": "auto",
+  "scenarios": 50,
+  "distinct_templates": 6,
+  "probes": {
+    "checks": {
+      "budget_or_explicit_no_result": false,
+      "subject_and_bound": false,
+      "user_isolation": false,
+      "no_unrelated_backfill": false,
+      "catalog_price": false
+    },
+    "budget_prices": [
+      176.0,
+      207.24,
+      65.88,
+      24.79,
+      28.88,
+      27.55
+    ],
+    "followup_query": "under $25 please",
+    "followup_prices": [
+      97.85,
+      27.82,
+      28.77,
+      43.09,
+      72.71,
+      14.24
+    ],
+    "user_b_max_price": 70.0,
+    "user_b_excludes": [
+      "black"
+    ],
+    "impossible_brand_items": 10
+  },
+  "empty_pages": 0,
+  "nonempty_known_id_pages": 50,
+  "total_items": 270,
+  "item_budget_color_rate": 0.9555555555555556,
+  "all_items_category_pages": 50,
+  "subject_hit_at_3_pages": 26,
+  "successful_pages": 23,
+  "task_success_rate": 0.46,
+  "per_category": {
+    "audio": [
+      7,
+      9
+    ],
+    "outdoor": [
+      0,
+      9
+    ],
+    "electronics": [
+      8,
+      8
+    ],
+    "home": [
+      0,
+      8
+    ],
+    "fitness": [
+      8,
+      8
+    ],
+    "kitchen": [
+      0,
+      8
+    ]
+  },
+  "slow_second_turns": 50,
+  "p95_turn_latency_ms": 791.6553999999998
+}

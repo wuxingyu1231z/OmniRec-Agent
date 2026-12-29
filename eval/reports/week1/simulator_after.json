@@ -1,0 +1,59 @@
+{
+  "protocol": "v2 rule, no ads, simulated click on first result; second turn only; no conversion labels",
+  "lane": "auto",
+  "scenarios": 50,
+  "distinct_templates": 6,
+  "probes": {
+    "checks": {
+      "budget_or_explicit_no_result": true,
+      "subject_and_bound": true,
+      "user_isolation": true,
+      "no_unrelated_backfill": true,
+      "catalog_price": true
+    },
+    "budget_prices": [],
+    "followup_query": "wireless headphones",
+    "followup_prices": [
+      24.61
+    ],
+    "user_b_max_price": null,
+    "user_b_excludes": [],
+    "impossible_brand_items": 0
+  },
+  "empty_pages": 0,
+  "nonempty_known_id_pages": 50,
+  "total_items": 300,
+  "item_budget_color_rate": 1.0,
+  "all_items_category_pages": 50,
+  "subject_hit_at_3_pages": 50,
+  "successful_pages": 50,
+  "task_success_rate": 1.0,
+  "per_category": {
+    "audio": [
+      9,
+      9
+    ],
+    "outdoor": [
+      9,
+      9
+    ],
+    "electronics": [
+      8,
+      8
+    ],
+    "home": [
+      8,
+      8
+    ],
+    "fitness": [
+      8,
+      8
+    ],
+    "kitchen": [
+      8,
+      8
+    ]
+  },
+  "slow_second_turns": 50,
+  "p95_turn_latency_ms": 147.27255
+}

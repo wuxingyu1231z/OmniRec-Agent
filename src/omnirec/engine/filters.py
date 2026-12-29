@@ -1,6 +1,7 @@
 """Candidate Pre-Ranking Hard Filters (Price, Brand, Negative Constraints, Stock, Ad Frequency Cap)."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from omnirec.feature_store.online_store import OnlineFeatureStore, UserOnlineProfile
@@ -51,7 +52,7 @@ def apply_hard_filters(
             continue
         if exc_brands and brand in exc_brands:
             continue
-        if exc_colors and color in exc_colors:
+        if exc_colors and exc_colors.intersection(re.findall(r"[a-z]+", color.replace("grey", "gray"))):
             continue
         if exc_kws:
             blob = f"{prod.get('title', '')} {prod.get('description', '')} {brand} {color}".lower()

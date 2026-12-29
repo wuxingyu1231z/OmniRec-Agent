@@ -19,6 +19,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from offline.feature_engineering import default_budget
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ESCI_GAIN_MAP = {"E": 3, "S": 2, "C": 1, "I": 0}
 
@@ -190,6 +192,15 @@ def _build_users_and_interactions(
             }
         )
     users_df = pd.DataFrame(users)
+    return users_df, simulate_interactions(examples_df, products_df, users_df, rng)
+
+
+def simulate_interactions(
+    examples_df: pd.DataFrame, products_df: pd.DataFrame, users_df: pd.DataFrame, rng: np.random.Generator,
+) -> pd.DataFrame:
+    """Simulated labels only. Reuse existing profiles for independent query splits."""
+    num_users = len(users_df)
+    prod_lookup = products_df.set_index("product_id").to_dict("index")
     user_map = users_df.set_index("user_id").to_dict("index")
 
     # Assign deterministic users per query_id and simulate clicks/conversions
@@ -212,7 +223,7 @@ def _build_users_and_interactions(
         is_complex = len(q_str.split()) >= 6 or any(tok in q_str.lower() for tok in ("under", "without", "not ", "for ", "gift", "best", "budget"))
         complexities.append("complex" if is_complex else "head")
 
-        budget = round(float(uinfo["avg_price"]) * 1.35, 2)
+        budget = default_budget(uinfo["avg_price"])
         budgets.append(budget)
 
         if pinfo is None:
@@ -220,8 +231,8 @@ def _build_users_and_interactions(
             convs.append(0)
             continue
 
-        cat_bonus = 0.14 * float(uinfo["cat_affinity"].get(str(pinfo["category"]), 0.0))
-        brand_bonus = 0.10 * float(uinfo["brand_affinity"].get(str(pinfo["brand"]).lower(), 0.0))
+        cat_bonus = 0.14 * float(uinfo["cat_affinity"].get(str(pinfo["category"])) or 0.0)
+        brand_bonus = 0.10 * float(uinfo["brand_affinity"].get(str(pinfo["brand"]).lower()) or 0.0)
         price_fit = 0.08 if float(pinfo["price"]) <= budget else -0.08
         base_ctr = {3: 0.42, 2: 0.22, 1: 0.11, 0: 0.025}.get(gain, 0.02)
         p_click = float(np.clip(base_ctr + cat_bonus + brand_bonus + price_fit + 0.4 * float(pinfo["item_hist_ctr"]), 0.01, 0.92))
@@ -237,7 +248,7 @@ def _build_users_and_interactions(
     enriched_rows["clicked"] = clicks
     enriched_rows["converted"] = convs
     enriched_rows["query_complexity"] = complexities
-    return users_df, enriched_rows
+    return enriched_rows
 
 
 def generate_synthetic_esci(num_products: int = 2400, num_queries: int = 360, seed: int = 42) -> tuple[pd.DataFrame, pd.DataFrame]:

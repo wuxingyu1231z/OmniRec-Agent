@@ -109,6 +109,7 @@ def build_all_indices(
     encoder_type: str = "svd",
     bge_model: str = "BAAI/bge-small-en-v1.5",
     batch_size: int = 256,
+    cache_dir: Path | None = None,
 ) -> dict[str, Any]:
     base = data_dir or (PROJECT_ROOT / "data")
     processed = base / "processed"
@@ -136,7 +137,7 @@ def build_all_indices(
     # 2. Dense encoder + Faiss IndexFlatIP
     device_used = "cpu"
     if encoder_type == "bge":
-        hf_cache = base / "raw_hf"
+        hf_cache = cache_dir or base / "raw_hf"
         hf_cache.mkdir(parents=True, exist_ok=True)
         encoder = BGETextEncoder(model_name=bge_model, cache_folder=hf_cache, use_fp16=True)
         device_used = encoder.device

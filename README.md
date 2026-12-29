@@ -1,27 +1,24 @@
 # OmniRec-Agent
 
-**Industrial Fast-Slow Lane E-Commerce Search, Ads, Recommendation & Agentic Shopping System**
+A shopping assistant with hybrid retrieval, learned ranking and a simulated sponsored auction.
 
-OmniRec-Agent is a standalone, production-shaped **Agent + Search/Ads/Recommendation (搜广推)** system built with FastAPI, LangGraph, LightGBM, PyTorch (DIN + MMoE + ESMM), ONNX Runtime, Faiss, Rank-BM25, Prometheus, and Streamlit.
+**[第一周实验报告与复现步骤](eval/reports/week1/README.md)** · [Ranking results](eval/reports/week1/ablation.json) · [Agent regression](eval/reports/week1/simulator_after.json)
 
-## Architecture Highlights
-
-- **Fast-Slow Lane Separation (`src/omnirec/agent/router.py`)**: Complexity router sends head/explicit queries straight to the Fast Lane, and complex multi-constraint/comparison/multi-turn queries to the Slow Lane LangGraph agent with strict SLA budgets and automatic `L1` fallback.
-- **x-algorithm Home-Mixer Fast Lane (`src/omnirec/engine/mixer.py`)**: `Query/User Hydration -> Parallel 4-Channel Recall (BM25 + Faiss Dense ANN + Item-CF I2I + Ads) with RRF Fusion -> Hard Filters -> Unified FG Feature Extraction -> ONNX Batch Scoring -> Commercial Ad eCPM/GSP Mixing + Vectorized MMR Diversity -> Side-Effects`.
-- **Unified Offline-Online Feature Spec (`configs/feature_spec.yaml`)**: Bit-for-bit identical 18 dense + 5-step sequence feature assembly verified to `< 1e-6` skew (`tests/test_feature_consistency.py`).
-- **Dual ONNX Runtime Models**:
-  - `LightGBM LambdaRank` (ESCI relevance, `0.023 ms` avg CPU batch-100 inference).
-  - `PyTorch DIN + MMoE + ESMM` (`pCTR` & `pCVR` without Sample Selection Bias, `0.766 ms` avg CPU batch-100 inference).
-- **High Availability & 4-Level Degradation**: L1 `TTLCache` + L2 Redis/Memory + **Singleflight** anti-breakdown + Jitter TTL + Sliding-Window Circuit Breakers + Bulkheads + **`L0 -> L1 -> L2 -> L3`** static hot-pool fallback (verified **0% 5xx** under 4 chaos outage scenarios).
-- **Grounded SKU Guardrail & Real-Time Feedback Closure**: Blocks hallucinated SKU IDs (`src/omnirec/agent/grounding.py`) and writes clicks/dislikes/cart/Agent preferences directly back to `OnlineFeatureStore`.
+- Both routing paths extract hard constraints before serving. LangGraph handles the slow path. The default English rule mode makes no LLM calls. Conversation slots are local to one process and expire after 30 minutes.
+- BM25, exact Faiss inner-product search, item neighbors and optional sponsored candidates share a weighted RRF pool. Missing lexical and dense features are filled before scoring. ONNX Runtime runs LambdaRank and DIN/MMoE with an ESMM-style objective.
+- ESCI supplies query relevance. Profiles, interactions, inventory, prices and advertising variables are simulated. The simulator measures template regression, with no real conversion or revenue data.
+- The service uses caching, singleflight, circuit breakers and filtered fallback. Empty intersections are returned explicitly. Configured latency budgets are targets.
+- Historical reports outside the week1 folder may use the old protocol. Compare only runs with the same data, candidates, labels and metric definitions.
 
 ## Quickstart (Isolated `uv` Virtual Environment)
 
 ```powershell
-Set-Location 'd:\learn\研二\agentic rl\AgentChat-项目学习与优化\OmniRec-Agent'
+# Run from the project root in a fresh checkout. Steps 2 and 3 replace the default data and models.
 
 # 1. Install dependencies in isolated .venv
-uv sync --python 3.12
+uv sync --python 3.12 --inexact
+# For BGE, additionally install the optional encoder dependency in this environment
+# uv pip install sentence-transformers==6.3.0
 
 # 2. Build dataset (use --mode esci for real Amazon ESCI from HuggingFace, or --mode synthetic for offline smoke)
 $env:PYTHONPATH = 'src;.'
@@ -48,6 +45,9 @@ $env:PYTHONPATH = 'src;.'
 
 ```powershell
 # Terminal 1: FastAPI Serving Engine
+$env:PYTHONPATH = 'src;.'
+# For the retrained local models, set this before launch
+# $env:OMNIREC_DATA_DIR = 'data/week1'
 .\.venv\Scripts\uvicorn.exe omnirec.main:app --host 127.0.0.1 --port 8000
 
 # Terminal 2: Streamlit Interactive Demo & Chaos Lab

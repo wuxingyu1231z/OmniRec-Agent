@@ -1,0 +1,11 @@
+{
+  "data/models/lgbm_ranker.onnx": "404806bf41821162b8de70f28a275f8305faa0d847c79b3a4fd52b416b07707c",
+  "data/models/din_mmoe.onnx": "d1fdff9eaff2bb41299b94da2e2e1ebe2d511be6c6aa3e3a50f45141353abfc3",
+  "data/processed/examples_test.parquet": "8422def9794d54f0b784c2b8c3f1cbf5e15acc97deaa6d4e2f1261b0b2a440f2",
+  "data/processed/examples_train.parquet": "1cf248d68a0b79bcf8495f09f03fc6c671ca819f906d3943b582ce8337533749",
+  "data/week1/models/lgbm_ranker.onnx": "3391f134d03739a9d123cf2f81fa31908b0cee21f9c6a65ab56294f21e6feddc",
+  "data/week1/models/din_mmoe.onnx": "e6be2d3288b5681caf47e0d02a776e5f404657f6b4c4ad9691b52dfa704ce680",
+  "data/week1/processed/examples_test.parquet": "1ca8f220a6f6442e0f100aeb02c51135e779a195e9fb9cd6b1768dfb5118e81f",
+  "data/week1/processed/products.parquet": "a495802e719ab258560c2f696e4fded383820bf9ef1e605d925344d6288da911",
+  "data/week1/indices/faiss.index": "2b9a6e067c8538d3ac5a213dd51370072df2a9fe8ff564bd62dc7167fc77523d"
+}

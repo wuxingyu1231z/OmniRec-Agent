@@ -68,6 +68,10 @@ def _clip(value: float, lo: float, hi: float) -> float:
     return value
 
 
+def default_budget(avg_price: float) -> float:
+    return max(1.0, round(float(avg_price) * 1.35, 2))
+
+
 def extract_dense_feature_dict(
     query: str,
     product: Mapping[str, Any],
@@ -100,9 +104,7 @@ def extract_dense_feature_dict(
     color_match = 1.0 if color and color != "unknown" and color in query.lower() else 0.0
 
     price = float(product.get("price", 49.99) or 49.99)
-    effective_budget = float(budget_max) if (budget_max is not None and budget_max > 0) else max(
-        float(user_profile.get("avg_price", 60.0) or 60.0) * 1.25, 1.0
-    )
+    effective_budget = budget_max if budget_max is not None else default_budget(user_profile.get("avg_price", 60.0))
     price_ratio_to_budget = price / max(effective_budget, 1.0)
 
     review_count = max(float(product.get("review_count", 0) or 0), 0.0)

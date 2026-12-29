@@ -1,16 +1,9 @@
-"""Offline 5-Way Ablation Evaluation Suite on Amazon ESCI / Compatible Test Split.
-
-Compares:
-  Exp-1: BM25 Only
-  Exp-2: Hybrid 4-Channel Recall (BM25 + Dense ANN + I2I) via RRF
-  Exp-3: Hybrid + ONNX Multi-Model Scoring (LightGBM LambdaRank + DIN-MMoE pCTR/pCVR)
-  Exp-4: Exp-3 + Commercial Ad eCPM Mixing + MMR Diversity Re-ranking
-  Exp-5: Exp-4 + Slow-Lane Agent Query Rewrite & Constraint Extraction (Hard/Complex Query Slice)
-"""
+"""Protocol v2. Evaluate retrieval, fixed-pool ranking and simulated clicks separately."""
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -18,12 +11,14 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import ndcg_score, roc_auc_score
+from sklearn.metrics import roc_auc_score
 
-from omnirec.agent.graph import rule_extract_slots
+from offline.feature_engineering import tokenize
 from omnirec.app_state import create_runtime
-from omnirec.engine.reranker import compute_intra_list_diversity
-from omnirec.schemas.models import HardFilters, ServeRequest
+from omnirec.engine.filters import apply_hard_filters
+from omnirec.engine.reranker import blend_organic_and_ads, compute_intra_list_diversity
+from omnirec.engine.scorer import ONNXBatchScorer
+from omnirec.schemas.models import HardFilters
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,6 +29,7 @@ def _compute_ranking_metrics(
     k: int = 10,
 ) -> tuple[float, float, float]:
     """Return (Recall@50, NDCG@k, MRR@k)."""
+    ranked_pids = list(dict.fromkeys(ranked_pids))
     positives = {pid for pid, g in rel_map.items() if g >= 2}
     recall_50 = (len(set(ranked_pids[:50]) & positives) / len(positives)) if positives else 0.0
 
@@ -57,202 +53,179 @@ def _compute_ranking_metrics(
     return recall_50, ndcg, mrr
 
 
-async def run_ablation(data_dir: Path | None = None, max_test_queries: int = 150) -> dict[str, Any]:
-    base = data_dir or (PROJECT_ROOT / "data")
-    processed = base / "processed"
-    test_df = pd.read_parquet(processed / "examples_test.parquet")
-    meta = json.loads((processed / "dataset_meta.json").read_text(encoding="utf-8"))
-
-    runtime = create_runtime()
-    await runtime.startup(data_dir=base)
-    assert runtime.recall_engine is not None
-    assert runtime.mixer is not None
-    assert runtime.agent is not None
-
-    # Group ground-truth relevance per query_id
-    query_groups: list[tuple[int, str, str, str, dict[str, int]]] = []
-    for qid, grp in test_df.groupby("query_id"):
-        q_text = str(grp["query"].iloc[0])
-        uid = str(grp["user_id"].iloc[0])
-        comp = str(grp["query_complexity"].iloc[0])
-        rel_map = {str(r.product_id): int(r.esci_gain) for r in grp.itertuples(index=False)}
-        query_groups.append((int(qid), q_text, uid, comp, rel_map))
-    query_groups = query_groups[:max_test_queries]
-
-    exp_buckets: dict[str, list[dict[str, float]]] = {
-        "Exp1_BM25_Only": [],
-        "Exp2_Hybrid_RRF": [],
-        "Exp3_ONNX_Ranker": [],
-        "Exp4_Ads_MMR_Mixer": [],
-        "Exp5_Agent_Rewrite_Complex": [],
+def click_metrics(frame: pd.DataFrame) -> dict:
+    """User GAUC weighted by impressions, excluding single-class users only from GAUC."""
+    valid = []
+    for _, group in frame.groupby("user_id"):
+        if group.clicked.nunique() == 2:
+            valid.append((len(group), roc_auc_score(group.clicked, group.pred)))
+    n = sum(size for size, _ in valid)
+    return {
+        "label_source": "simulated",
+        "auc": float(roc_auc_score(frame.clicked, frame.pred)) if frame.clicked.nunique() == 2 else None,
+        "user_gauc": float(sum(size * auc for size, auc in valid) / n) if n else None,
+        "eligible_users": len(valid), "users": frame.user_id.nunique(),
+        "eligible_rows": n, "rows": len(frame),
     }
 
-    # Also compute pairwise AUC / GAUC on labeled test pairs via ONNX scorer
-    ctr_true: list[int] = []
-    ctr_pred: list[float] = []
-    gauc_list: list[float] = []
 
-    for qid, q_text, uid, comp, rel_map in query_groups:
-        user_prof = await runtime.feature_store.get_user_profile(uid)
+def paired(delta: np.ndarray) -> dict:
+    rng = np.random.default_rng(42)
+    draws = [rng.choice(delta, size=(100, len(delta))).mean(axis=1) for _ in range(50)]
+    return {"delta": float(delta.mean()), "ci95": np.percentile(np.concatenate(draws), [2.5, 97.5]).tolist(),
+            "wins": int((delta > 1e-9).sum()), "losses": int((delta < -1e-9).sum())}
 
-        # Exp 1: BM25 Only
+
+async def score(scorer, features):
+    rel, ctr, cvr, fused, lite, reason = await scorer.score_batch(*features, timeout_ms=30000)
+    if lite:
+        raise RuntimeError(f"Invalid offline measurement: {reason}")
+    return rel, ctr, cvr, fused
+
+
+async def evaluate(rt, test, old_models, rows):
+    engine, cfg, ads = rt.recall_engine, rt.settings.ranking, rt.settings.ads
+    legacy = None
+    if old_models:
+        legacy = ONNXBatchScorer(old_models, rt.breakers["onnx_ranker"], rt.chaos,
+                                 cfg.lgbm_weight, cfg.ctr_weight, cfg.cvr_weight)
+    labels = []
+    for qid, group in test.groupby("query_id"):
+        q, uid = str(group["query"].iloc[0]), str(group.user_id.iloc[0])
+        truth = dict(zip(group.product_id.astype(str), group.esci_gain.astype(int).tolist()))
+        profile = await rt.feature_store.get_user_profile(uid)
+        user = profile.to_feature_dict()
+        row = {"qid": int(qid), "slice": group.query_complexity.iloc[0]}
         t0 = time.perf_counter()
-        bm25_res = runtime.recall_engine.bm25_recall([q_text], top_k=50)
-        lat1 = (time.perf_counter() - t0) * 1000.0
-        pids1 = [p for p, _ in bm25_res]
-        r50, ndcg10, mrr10 = _compute_ranking_metrics(pids1, rel_map, k=10)
-        ild1 = compute_intra_list_diversity(pids1[:10], runtime.recall_engine.embeddings, runtime.recall_engine.pid_to_idx)
-        exp_buckets["Exp1_BM25_Only"].append({"recall50": r50, "ndcg10": ndcg10, "mrr10": mrr10, "ild": ild1, "ecpm": 0.0, "ms": lat1})
+        found, reasons = await engine.parallel_recall(
+            [q], profile.recent_item_ids, [], cfg.recall_top_k_per_channel, False, timeout_ms=30000)
+        if reasons:
+            raise RuntimeError(reasons)
+        row["recall_ms"] = (time.perf_counter() - t0) * 1000
+        bm = engine.bm25_recall([q], cfg.recall_top_k_per_channel)
+        dense = await engine.dense_recall([q], cfg.recall_top_k_per_channel, timeout_ms=30000)
+        for channel, ids in (("bm25", [pid for pid, _ in bm]), ("dense", [pid for pid, _ in dense]),
+                             ("rrf", [c.product_id for c in found])):
+            row[channel + "_recall50"] = _compute_ranking_metrics(list(dict.fromkeys(ids)), truth)[0]
 
-        # Exp 2: Hybrid RRF (BM25 + Dense + I2I, no ONNX scorer)
-        t0 = time.perf_counter()
-        recalled, _ = await runtime.recall_engine.parallel_recall(
-            queries=[q_text],
-            recent_item_ids=user_prof.recent_item_ids,
-            target_categories=[],
-            top_k_per_channel=60,
-            enable_ads=False,
-        )
-        lat2 = (time.perf_counter() - t0) * 1000.0
-        pids2 = [c.product_id for c in recalled[:50]]
-        r50, ndcg10, mrr10 = _compute_ranking_metrics(pids2, rel_map, k=10)
-        ild2 = compute_intra_list_diversity(pids2[:10], runtime.recall_engine.embeddings, runtime.recall_engine.pid_to_idx)
-        exp_buckets["Exp2_Hybrid_RRF"].append({"recall50": r50, "ndcg10": ndcg10, "mrr10": mrr10, "ild": ild2, "ecpm": 0.0, "ms": lat2})
+        candidates = [dict(product_id=c.product_id, product=rt.products_map[c.product_id],
+                           bm25_score=c.bm25_score, dense_score=c.dense_score, sources=c.sources)
+                      for c in found[:2 * cfg.max_candidates_to_rank]]
+        candidates = apply_hard_filters(candidates, HardFilters(), profile, rt.feature_store,
+                                        ads.freq_cap_per_user)[:cfg.max_candidates_to_rank]
+        ids = [c["product_id"] for c in candidates]
+        row["pool"] = hashlib.sha256(json.dumps(ids).encode()).hexdigest()
+        row["pool_size"] = len(ids)
+        row["bm25_recovered"] = sum("bm25" not in c["sources"] and c["bm25_score"] > 0 for c in candidates)
 
-        # Exp 3: Hybrid + ONNX Multi-Model (No Ads, No MMR)
-        resp3 = await runtime.mixer.serve(
-            ServeRequest(user_id=uid, query=q_text, top_k=10, enable_ads=False, enable_mmr=False, use_cache=False)
-        )
-        pids3 = [it.product_id for it in resp3.items]
-        r50_3, ndcg10_3, mrr10_3 = _compute_ranking_metrics(pids3 + pids2, rel_map, k=10)
-        ild3 = compute_intra_list_diversity(pids3[:10], runtime.recall_engine.embeddings, runtime.recall_engine.pid_to_idx)
-        exp_buckets["Exp3_ONNX_Ranker"].append(
-            {"recall50": r50_3, "ndcg10": ndcg10_3, "mrr10": mrr10_3, "ild": ild3, "ecpm": 0.0, "ms": resp3.latency.total_ms}
-        )
+        def features(items, budget=None):
+            return rt.feature_extractor.build_batch(q, items, user, engine.embeddings, engine.pid_to_idx,
+                                                    budget_max=budget)
 
-        # Exp 4: Full Fast Lane (ONNX + Commercial Ad eCPM + MMR)
-        resp4 = await runtime.mixer.serve(
-            ServeRequest(user_id=uid, query=q_text, top_k=10, enable_ads=True, enable_mmr=True, use_cache=False)
-        )
-        pids4 = [it.product_id for it in resp4.items]
-        r50_4, ndcg10_4, mrr10_4 = _compute_ranking_metrics(pids4 + pids2, rel_map, k=10)
-        ild4 = compute_intra_list_diversity(pids4[:10], runtime.recall_engine.embeddings, runtime.recall_engine.pid_to_idx)
-        exp_buckets["Exp4_Ads_MMR_Mixer"].append(
-            {"recall50": r50_4, "ndcg10": ndcg10_4, "mrr10": mrr10_4, "ild": ild4, "ecpm": resp4.total_ecpm, "ms": resp4.latency.total_ms}
-        )
+        # Use real query-item scores for all judged pairs, including retrieval misses.
+        judged_ids = group.product_id.astype(str).tolist()
+        lexical = engine.bm25.get_batch_scores(tokenize(q), [engine.bm25_positions[p] for p in judged_ids])
+        vec = engine._encode_single_query(q)
+        judged = [dict(product_id=p, product=rt.products_map[p], bm25_score=b,
+                       dense_score=float(engine.embeddings[engine.pid_to_idx[p]] @ vec))
+                  for p, b in zip(judged_ids, lexical)]
+        _, ctr, _, _ = await score(rt.scorer, features(judged))
+        labels.append(group[["user_id", "clicked"]].assign(pred=ctr))
 
-        # Exp 5: Slow-Lane Agent Intent Extraction, Negative Constraint Filtering & Rewrite on Complex Queries
-        if comp == "complex":
-            slots = rule_extract_slots(q_text, runtime.agent.known_brands)
-            # Apply Agent's extracted semantic exclusions (e.g., "without screen protector", "not black")
-            # without synthetic price filters since ESCI ground-truth labels don't depend on our synthetic prices
-            agent_filters = HardFilters(
-                exclude_brands=slots.filters.exclude_brands,
-                exclude_colors=slots.filters.exclude_colors,
-                exclude_keywords=slots.filters.exclude_keywords,
-                in_stock_only=True,
-            )
-            resp5 = await runtime.mixer.serve(
-                ServeRequest(
-                    user_id=uid,
-                    query=slots.core_query,
-                    rewritten_queries=slots.rewritten_queries,
-                    filters=agent_filters,
-                    soft_preferences={"soft_preferences": slots.soft_preferences},
-                    top_k=10,
-                    enable_ads=False,
-                    enable_mmr=False,
-                    use_cache=False,
-                )
-            )
-            pids5 = [it.product_id for it in resp5.items]
-            _, ndcg10_5, mrr10_5 = _compute_ranking_metrics(pids5, rel_map, k=10)
-            _, ndcg10_3_direct, _ = _compute_ranking_metrics(pids3, rel_map, k=10)
-            _, ndcg10_bm25_c, _ = _compute_ranking_metrics(pids1, rel_map, k=10)
-            ild5 = compute_intra_list_diversity(pids5[:10], runtime.recall_engine.embeddings, runtime.recall_engine.pid_to_idx)
-            exp_buckets["Exp5_Agent_Rewrite_Complex"].append(
-                {
-                    "recall50": r50_3,
-                    "ndcg10": ndcg10_5,
-                    "ndcg10_no_rewrite_baseline": ndcg10_3_direct,
-                    "ndcg10_bm25_complex": ndcg10_bm25_c,
-                    "mrr10": mrr10_5,
-                    "ild": ild5,
-                    "ecpm": 0.0,
-                    "ms": resp5.latency.total_ms,
-                }
-            )
+        def ranked(scores):
+            return [ids[i] for i in np.argsort(-scores, kind="stable")]
 
-        # GAUC on test labeled pairs
-        grp_df = test_df[test_df["query_id"] == qid]
-        if grp_df["clicked"].nunique() == 2:
-            cands = []
-            for r in grp_df.itertuples(index=False):
-                pid = str(r.product_id)
-                prod = runtime.products_map.get(pid)
-                if not prod:
-                    continue
-                cands.append({"product_id": pid, "product": prod, "bm25_score": 1.0, "dense_score": 0.5})
-            if len(cands) == len(grp_df):
-                dx, ce, he, hm = runtime.feature_extractor.build_batch(
-                    q_text, cands, user_prof.to_feature_dict(), runtime.recall_engine.embeddings, runtime.recall_engine.pid_to_idx
-                )
-                _, pctr, _, _, _, _ = await runtime.scorer.score_batch(dx, ce, he, hm)
-                y_c = grp_df["clicked"].to_numpy()
-                ctr_true.extend(y_c.tolist())
-                ctr_pred.extend(pctr.tolist())
-                gauc_list.append(float(roc_auc_score(y_c, pctr)))
+        def record(name, pids):
+            _, ndcg, mrr = _compute_ranking_metrics(pids, truth)
+            row[name + "_ndcg10"] = ndcg
+            row[name + "_mrr10"] = mrr
+            row[name + "_judged10"] = sum(p in truth for p in pids[:10]) / max(len(pids[:10]), 1)
+            row[name + "_ild10"] = compute_intra_list_diversity(pids[:10], engine.embeddings, engine.pid_to_idx)
 
-    await runtime.shutdown()
+        new_inputs = features(candidates)
+        rel, ctr, cvr, fused = await score(rt.scorer, new_inputs)
+        record("rrf", ids)
+        record("dense", ranked(new_inputs[0][:, 1]))
+        record("relevance", ranked(rel))
+        if legacy:
+            # Replay the old single-query serving features on exactly the same rows.
+            old_budget = max(user["avg_price"] * 1.25, 1.0)
+            omitted = [dict(c, bm25_score=c["bm25_score"] if "bm25" in c["sources"] else 0.0)
+                       for c in candidates]
+            for name, inputs in (("before", features(omitted, old_budget)),
+                                 ("bm25_fixed", features(candidates, old_budget)),
+                                 ("features_fixed", new_inputs)):
+                *_, old_fused = await score(legacy, inputs)
+                record(name, ranked(old_fused))
 
-    summary: dict[str, Any] = {}
-    for name, rows in exp_buckets.items():
-        if not rows:
-            continue
-        ms_arr = [r["ms"] for r in rows]
-        entry: dict[str, Any] = {
-            "num_queries": len(rows),
-            "recall_at_50": round(float(np.mean([r["recall50"] for r in rows])), 4),
-            "ndcg_at_10": round(float(np.mean([r["ndcg10"] for r in rows])), 4),
-            "mrr_at_10": round(float(np.mean([r["mrr10"] for r in rows])), 4),
-            "ild_diversity": round(float(np.mean([r["ild"] for r in rows])), 4),
-            "avg_page_ecpm": round(float(np.mean([r["ecpm"] for r in rows])), 2),
-            "p50_ms": round(float(np.percentile(ms_arr, 50)), 2),
-            "p95_ms": round(float(np.percentile(ms_arr, 95)), 2),
-        }
-        if "ndcg10_no_rewrite_baseline" in rows[0]:
-            base_c = float(np.mean([r["ndcg10_no_rewrite_baseline"] for r in rows]))
-            bm25_c = float(np.mean([r["ndcg10_bm25_complex"] for r in rows]))
-            entry["complex_bm25_ndcg10"] = round(bm25_c, 4)
-            entry["complex_no_rewrite_ndcg10"] = round(base_c, 4)
-            entry["agent_rewrite_ndcg10_lift"] = round(entry["ndcg_at_10"] - base_c, 4)
-            entry["agent_ndcg10_lift_over_bm25"] = round(entry["ndcg_at_10"] - bm25_c, 4)
-        summary[name] = entry
+        scored = [dict(c, relevance_score=float(r), pctr=float(p), pcvr=float(v), final_score=float(f))
+                  for c, r, p, v, f in zip(candidates, rel, ctr, cvr, fused)]
+        # Auction and MMR are independent switches. Never mutate ad budgets during evaluation.
+        for name, auction, mmr in (("after", False, False), ("ads", True, False),
+                                  ("mmr", False, True), ("ads_mmr", True, True)):
+            page = blend_organic_and_ads(
+                scored, engine.embeddings, engine.pid_to_idx, top_k=10, enable_ads=auction,
+                enable_mmr=mmr, max_ads_per_page=ads.max_ads_per_page, min_ad_spacing=ads.min_ad_spacing,
+                min_ad_relevance=ads.min_ad_relevance, ecpm_alpha=ads.ecpm_alpha,
+                mmr_lambda=cfg.mmr_lambda, brand_window_size=cfg.brand_window_size)
+            record(name, [c["product_id"] for c in page])
+            if auction:
+                row[name + "_simulated_ecpm"] = sum(c["ecpm"] for c in page if c["is_ad_served"])
+        rows.append(row)
+        if len(rows) % 100 == 0:
+            print(f"evaluated {len(rows)} queries", flush=True)
+    return click_metrics(pd.concat(labels))
 
-    overall_auc = float(roc_auc_score(ctr_true, ctr_pred)) if len(set(ctr_true)) == 2 else 0.5
-    report = {
-        "dataset_meta": meta,
-        "evaluated_queries": len(query_groups),
-        "onnx_ctr_auc": round(overall_auc, 4),
-        "onnx_ctr_gauc": round(float(np.mean(gauc_list)) if gauc_list else 0.5, 4),
-        "ablation": summary,
+
+async def run_ablation(data_dir: Path | None = None, max_test_queries: int | None = None,
+                       old_models: Path | None = None, details: Path | None = None) -> dict[str, Any]:
+    base = data_dir or PROJECT_ROOT / "data"
+    src = base / "processed"
+    test = pd.read_parquet(src / "examples_test.parquet")
+    if max_test_queries is not None:
+        ids = test.query_id.drop_duplicates().sort_values()
+        test = test[test.query_id.isin(ids.sample(min(len(ids), max_test_queries), random_state=42))]
+    if test.empty:
+        raise ValueError("Need at least one query")
+    rt = create_runtime()
+    if rt.settings.cache.redis_url:
+        raise ValueError("Offline evaluation requires an isolated in-memory feature store")
+    await rt.startup(data_dir=base)
+    rows = []
+    try:
+        clicks = await evaluate(rt, test, old_models, rows)
+    finally:
+        await rt.shutdown()
+    data = pd.DataFrame(rows)
+    if details:
+        details.parent.mkdir(parents=True, exist_ok=True)
+        data.to_json(details, orient="records", lines=True, double_precision=12)
+    measures = data.filter(regex=r"_(ndcg10|mrr10|judged10|ild10|simulated_ecpm|recall50)$")
+    pairs = [("after", "rrf"), ("after", "dense"), ("mmr", "after"), ("ads", "after")]
+    if old_models:
+        pairs.extend([("bm25_fixed", "before"), ("features_fixed", "bm25_fixed"),
+                      ("after", "features_fixed"), ("after", "before")])
+    return {
+        "protocol": "v2. gains 7/3/1/0; unknown=0; E/S recall; fixed post-filter organic pool; "
+                    "ads auction within pool; paired query bootstrap 5000 seed 42",
+        "dataset_meta": json.loads((src / "dataset_meta.json").read_text(encoding="utf-8")),
+        "evaluated_queries": len(data), "candidates": int(data.pool_size.sum()),
+        "bm25_recovered": int(data.bm25_recovered.sum()), "means": measures.mean().to_dict(),
+        "slices": measures.filter(like="_ndcg10").groupby(data["slice"]).mean().to_dict("index"),
+        "paired_ndcg10": {f"{a} - {b}": paired((data[a+"_ndcg10"] - data[b+"_ndcg10"]).to_numpy())
+                          for a, b in pairs},
+        "clicks": clicks, "offline_recall_p95_ms": float(data.recall_ms.quantile(.95)),
     }
-    return report
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run 5-way offline ablation evaluation.")
-    parser.add_argument("--data-dir", type=str, default=None)
-    parser.add_argument("--max-queries", type=int, default=150)
-    parser.add_argument("--output", type=str, default=str(PROJECT_ROOT / "eval" / "reports" / "ablation_latest.json"))
-    args = parser.parse_args()
-
-    report = asyncio.run(run_ablation(Path(args.data_dir) if args.data_dir else None, max_test_queries=args.max_queries))
-    out_path = Path(args.output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("--max-queries", type=int)
+    parser.add_argument("--old-models", type=Path)
+    parser.add_argument("--output", type=Path, default=PROJECT_ROOT / "eval/reports/ablation_latest.json")
+    args = parser.parse_args()
+    result = asyncio.run(run_ablation(args.data_dir, args.max_queries, args.old_models,
+                                       args.output.with_suffix(".jsonl")))
+    args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps(result, indent=2))

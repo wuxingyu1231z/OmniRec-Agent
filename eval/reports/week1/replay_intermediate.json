@@ -1,0 +1,533 @@
+{
+  "protocol": "legacy diagnostic slice, auto rule, ads off, MMR on, unknown=0",
+  "queries": 65,
+  "lanes": {
+    "fast": 54,
+    "slow_agent": 11
+  },
+  "empty": 5,
+  "ndcg10": 0.3738016528111153,
+  "mrr10": 0.6163247863247863,
+  "rows": [
+    {
+      "qid": 101,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.793584067764911,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 111,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.5810561129432409,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 117,
+      "n": 10,
+      "lane": "slow_agent",
+      "ndcg10": 0.8864901257892619,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 131,
+      "n": 0,
+      "lane": "slow_agent",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L3_STATIC_FALLBACK"
+    },
+    {
+      "qid": 185,
+      "n": 10,
+      "lane": "slow_agent",
+      "ndcg10": 0.4475624850346195,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 226,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.40940849207359903,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 316,
+      "n": 10,
+      "lane": "slow_agent",
+      "ndcg10": 0.7923764072802446,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 479,
+      "n": 2,
+      "lane": "slow_agent",
+      "ndcg10": 0.22009176629808017,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 491,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.23444224514566558,
+      "mrr10": 0.3333333333333333,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 531,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.7859402297452441,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 544,
+      "n": 1,
+      "lane": "slow_agent",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 553,
+      "n": 10,
+      "lane": "slow_agent",
+      "ndcg10": 0.4278881100846963,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 599,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.34197653325493965,
+      "mrr10": 0.3333333333333333,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 600,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.27454788926472085,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 666,
+      "n": 10,
+      "lane": "slow_agent",
+      "ndcg10": 0.6002783652509203,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 731,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.20497827642471417,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 846,
+      "n": 1,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 954,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.49071689437321203,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 1039,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.1675244807196309,
+      "mrr10": 0.25,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 1377,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.22009176629808017,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 1503,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.507823871057158,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 1612,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.6377422545478725,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 1730,
+      "n": 10,
+      "lane": "slow_agent",
+      "ndcg10": 0.2208495791787484,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 1736,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.3161022277253738,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 1748,
+      "n": 3,
+      "lane": "slow_agent",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 2236,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.31657630011374555,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 4477,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.23992089480238082,
+      "mrr10": 0.3333333333333333,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 4645,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.2879814031131527,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 5297,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.7648678283865108,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 5638,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 6087,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.4692787260227565,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 8142,
+      "n": 0,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L3_STATIC_FALLBACK"
+    },
+    {
+      "qid": 9726,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 11124,
+      "n": 0,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L3_STATIC_FALLBACK"
+    },
+    {
+      "qid": 11432,
+      "n": 8,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 12030,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.46104387128629803,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 12665,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.8591421006915732,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 13042,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.5096236780504823,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 15194,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.8482378089219647,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 15583,
+      "n": 3,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 15610,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.604460742011565,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 16652,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.24209158273743336,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 16709,
+      "n": 1,
+      "lane": "fast",
+      "ndcg10": 0.2483795313844281,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 17768,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 17940,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.2336508082431053,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 18986,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.7877205100605198,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 19298,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.7948833084733515,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 22533,
+      "n": 0,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L3_STATIC_FALLBACK"
+    },
+    {
+      "qid": 22969,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.6701641194735964,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 25088,
+      "n": 0,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L3_STATIC_FALLBACK"
+    },
+    {
+      "qid": 26055,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.6157188798495975,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 26535,
+      "n": 3,
+      "lane": "fast",
+      "ndcg10": 0.3746750506214976,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 26640,
+      "n": 4,
+      "lane": "fast",
+      "ndcg10": 0.6362505752777412,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 26916,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.6721391488722404,
+      "mrr10": 0.5,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 27584,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.4595841843562598,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 28796,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.085143117641621,
+      "mrr10": 0.2,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 29401,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 29918,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.6000523271566297,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 30110,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 31182,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.5957616317188125,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 31584,
+      "n": 1,
+      "lane": "slow_agent",
+      "ndcg10": 0.0,
+      "mrr10": 0.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 33040,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.69525039515586,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 35072,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.9173414328953917,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 35707,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.16131669255306647,
+      "mrr10": 0.1111111111111111,
+      "fallback": "L0_FULL"
+    },
+    {
+      "qid": 35777,
+      "n": 10,
+      "lane": "fast",
+      "ndcg10": 0.5843786025959798,
+      "mrr10": 1.0,
+      "fallback": "L0_FULL"
+    }
+  ]
+}

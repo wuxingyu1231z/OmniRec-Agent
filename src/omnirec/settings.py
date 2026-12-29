@@ -79,6 +79,7 @@ class AdsSection(BaseModel):
 
 
 class AgentSection(BaseModel):
+    session_ttl_seconds: float = Field(default=1800, gt=0)
     llm_mode: str = "rule"
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = "gpt-4o-mini"

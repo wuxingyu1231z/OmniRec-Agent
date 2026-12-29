@@ -51,6 +51,7 @@ class MultiChannelRecallEngine:
         self.bm25 = bm25_bundle["bm25"]
         self.bm25_pids: list[str] = bm25_bundle["product_ids"]
 
+        self.bm25_positions = {p: i for i, p in enumerate(self.bm25_pids)}
         self.encoder = load_encoder(indices_dir)
         self.embeddings: np.ndarray = np.load(indices_dir / "product_embeddings.npy")
         with (indices_dir / "product_id_order.json").open("r", encoding="utf-8") as f:
@@ -256,20 +257,33 @@ class MultiChannelRecallEngine:
                 if cname == "bm25":
                     cand.bm25_score = max(cand.bm25_score, raw_score)
                 elif cname == "dense":
-                    cand.dense_score = max(cand.dense_score, raw_score)
+                    cand.dense_score = raw_score
                 elif cname == "i2i":
                     cand.i2i_score = max(cand.i2i_score, raw_score)
                 elif cname == "ads":
                     cand.ad_recall_score = max(cand.ad_recall_score, raw_score)
 
-        # Backfill dense cosine for BM25-only items when dense succeeded (for accurate ranking features)
-        if primary_query.strip() and "dense_recall_failed" not in " ".join(degraded_reasons):
-            q_vec = self._encode_single_query(primary_query)
-            for cand in merged.values():
-                if cand.dense_score == 0.0:
-                    p_idx = self.pid_to_idx.get(cand.product_id)
-                    if p_idx is not None:
-                        cand.dense_score = float(np.dot(q_vec, self.embeddings[p_idx]))
+        # Recall membership and ranking features are distinct. For rewrites take
+        # the maximum across queries, including scores outside each channel's top K.
+        candidates = list(merged.values())
+        if not candidates:
+            return [], degraded_reasons
+        if not isinstance(results[0], Exception):
+            missing = [c for c in candidates if "bm25" not in c.sources or len(queries) > 1]
+            positions = [self.bm25_positions[c.product_id] for c in missing]
+            if positions:
+                for q in queries:
+                    scores = self.bm25.get_batch_scores(tokenize(q), positions)
+                    for c, score in zip(missing, scores):
+                        c.bm25_score = max(c.bm25_score, float(score))
+        if primary_query.strip() and not isinstance(results[1], Exception):
+            missing = [c for c in candidates if "dense" not in c.sources or len(queries) > 1]
+            if missing:
+                positions = [self.pid_to_idx[c.product_id] for c in missing]
+                vectors = np.stack([self._encode_single_query(q) for q in queries if q.strip()])
+                scores = (self.embeddings[positions] @ vectors.T).max(axis=1)
+                for c, score in zip(missing, scores):
+                    c.dense_score = float(score)
 
         fused = sorted(merged.values(), key=lambda c: c.rrf_score, reverse=True)
         return fused, degraded_reasons

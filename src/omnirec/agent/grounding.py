@@ -16,12 +16,13 @@ class GroundingResult:
     safe_reply: str
     grounded_sku_ids: list[str]
     rejected_hallucinated_ids: list[str]
+    regenerated: bool = False
 
 
 def build_grounded_fallback_reply(query: str, items: list[RankedItem], degraded: bool = False) -> str:
     """Deterministic, 100% catalog-grounded shopping summary template."""
     if not items:
-        return f"I could not find in-stock products strictly matching '{query}'. Try relaxing your price or brand filters."
+        return f"I could not find in-stock products strictly matching '{query}'. Would you like to change the budget or another constraint?"
     prefix = (
         f"[Fast-Lane Fallback] Based on your request for '{query}', here are the top verified matches:"
         if degraded
@@ -44,35 +45,19 @@ def build_grounded_fallback_reply(query: str, items: list[RankedItem], degraded:
 
 
 def verify_grounded_reply(reply: str, items: list[RankedItem], query: str) -> GroundingResult:
-    """Verify every SKU cited in the reply belongs to the actual recalled/ranked candidate set."""
-    valid_ids = {it.product_id for it in items}
-    mentioned = list(dict.fromkeys(SKU_PATTERN.findall(reply)))
-    grounded = [sku for sku in mentioned if sku in valid_ids]
-    rejected = [sku for sku in mentioned if sku not in valid_ids]
-
+    """Treat generated text as a list of citations only. Render all facts from catalog rows."""
+    by_id = {it.product_id: it for it in items}
+    # Also support non-B0 ASINs and arbitrary bracketed catalog keys.
+    mentions = re.findall(r"\[([^\[\]\n]{1,128})\]", reply)
+    if "Sponsored" in mentions:
+        mentions = [m for m in mentions if m != "Sponsored"]
+    mentions = list(dict.fromkeys(mentions + SKU_PATTERN.findall(reply)))
+    rejected = [pid for pid in mentions if pid not in by_id]
     if rejected:
         GROUNDING_REJECTIONS.inc(len(rejected))
-        safe = build_grounded_fallback_reply(query, items, degraded=False)
-        return GroundingResult(
-            verified=True,
-            safe_reply=safe,
-            grounded_sku_ids=[it.product_id for it in items[:5]],
-            rejected_hallucinated_ids=rejected,
-        )
-
-    if not grounded and items:
-        # Ensure explicit SKU citations are attached for auditability
-        safe = f"{reply.strip()}\n\nVerified catalog SKUs: " + ", ".join(f"[{it.product_id}]" for it in items[:5])
-        return GroundingResult(
-            verified=True,
-            safe_reply=safe,
-            grounded_sku_ids=[it.product_id for it in items[:5]],
-            rejected_hallucinated_ids=[],
-        )
-
-    return GroundingResult(
-        verified=True,
-        safe_reply=reply,
-        grounded_sku_ids=grounded,
-        rejected_hallucinated_ids=[],
-    )
+    selected = [by_id[p] for p in mentions if p in by_id]
+    if rejected or not selected:
+        selected = items
+    selected = selected[:5]
+    safe = build_grounded_fallback_reply(query, selected, degraded=reply.startswith("[Fast-Lane Fallback]"))
+    return GroundingResult(True, safe, [item.product_id for item in selected], rejected, safe != reply)
