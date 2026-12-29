@@ -1,0 +1,47 @@
+{
+  "total_chaos_requests": 57,
+  "total_unhandled_5xx": 0,
+  "overall_availability": 1.0,
+  "scenarios": {
+    "S1_LLM_Outage": {
+      "requests": 15,
+      "unhandled_5xx": 0,
+      "availability": 1.0,
+      "fallback_levels": {
+        "L1_NO_AGENT": 15
+      },
+      "llm_breaker_state": "open",
+      "p95_ms": 877.09
+    },
+    "S2_Vector_Recall_Outage": {
+      "requests": 15,
+      "unhandled_5xx": 0,
+      "availability": 1.0,
+      "fallback_levels": {
+        "L2_LITE_RANK": 15
+      },
+      "vector_breaker_state": "open",
+      "p95_ms": 110.65
+    },
+    "S3_ONNX_Timeout_Overload": {
+      "requests": 15,
+      "unhandled_5xx": 0,
+      "availability": 1.0,
+      "fallback_levels": {
+        "L2_LITE_RANK": 15
+      },
+      "onnx_breaker_state": "open",
+      "p95_ms": 100.26
+    },
+    "S4_Multi_Dependency_Collapse_L3": {
+      "requests": 12,
+      "unhandled_5xx": 0,
+      "availability": 1.0,
+      "fallback_levels": {
+        "L3_STATIC_FALLBACK": 12
+      },
+      "redis_breaker_state": "open",
+      "p95_ms": 67.83
+    }
+  }
+}

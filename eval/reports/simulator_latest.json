@@ -1,0 +1,11 @@
+{
+  "num_scenarios": 50,
+  "turns_per_scenario": 2,
+  "constraint_satisfaction_rate": 1.0,
+  "grounded_sku_session_rate": 1.0,
+  "hallucinated_skus_intercepted": 0,
+  "multi_turn_conversion_rate": 1.0,
+  "p50_turn_latency_ms": 23.88,
+  "p95_turn_latency_ms": 33.28,
+  "avg_estimated_tokens_per_session": 496.7
+}

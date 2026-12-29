@@ -1,0 +1,33 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: omnirec-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    container_name: omnirec-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: omnirec-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    container_name: omnirec-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin

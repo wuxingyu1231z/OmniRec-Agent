@@ -1,0 +1,63 @@
+app:
+  name: "OmniRec-Agent"
+  version: "0.1.0"
+  env: "local"
+  enable_chaos_api: true
+  data_dir: "data"
+
+sla:
+  fast_lane_budget_ms: 80.0
+  query_hydrate_timeout_ms: 15.0
+  recall_timeout_ms: 80.0
+  scorer_timeout_ms: 25.0
+  agent_step_timeout_ms: 1500.0
+  agent_total_timeout_ms: 4000.0
+
+cache:
+  l1_max_size: 4096
+  l1_ttl_seconds: 30.0
+  l2_ttl_seconds: 120.0
+  negative_ttl_seconds: 10.0
+  ttl_jitter_ratio: 0.15
+  redis_url: "" # Leave empty for zero-dependency in-memory L2 mode
+
+resilience:
+  circuit_breaker:
+    window_size: 20
+    min_calls: 8
+    failure_rate_threshold: 0.5
+    recovery_timeout_seconds: 15.0
+    half_open_max_calls: 3
+  bulkhead:
+    vector_recall_max_concurrency: 64
+    onnx_scorer_max_concurrency: 32
+    llm_agent_max_concurrency: 16
+
+ranking:
+  recall_top_k_per_channel: 100
+  rrf_k: 40
+  max_candidates_to_rank: 150
+  default_top_k: 10
+  lgbm_weight: 0.90
+  ctr_weight: 0.06
+  cvr_weight: 0.04
+  mmr_lambda: 0.90
+  brand_window_size: 3
+
+ads:
+  max_ads_per_page: 2
+  min_ad_spacing: 3
+  min_ad_relevance: 0.48
+  ecpm_alpha: 0.65
+  pacing_default: 1.0
+  freq_cap_per_user: 3
+
+agent:
+  llm_mode: "rule" # "rule" (deterministic zero-cost) or "openai"
+  llm_base_url: "https://api.openai.com/v1"
+  llm_model: "gpt-4o-mini"
+  llm_api_key: ""
+  max_tool_calls: 6
+  max_query_rewrites: 3
+  max_arg_retries: 2
+  checkpoint_db: "data/agent_checkpoints.sqlite"

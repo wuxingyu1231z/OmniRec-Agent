@@ -1,0 +1,85 @@
+version: "1.0.0"
+description: "Unified Offline-Online Feature Generation (FG) Schema to guarantee zero training-serving skew"
+
+dense_features:
+  - name: "bm25_score_norm"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 10.0]
+  - name: "dense_cosine"
+    dtype: "float32"
+    default: 0.0
+    clip: [-1.0, 1.0]
+  - name: "title_exact_overlap"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 1.0]
+  - name: "title_char_ratio"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 5.0]
+  - name: "brand_match"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 1.0]
+  - name: "color_match"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 1.0]
+  - name: "price_ratio_to_budget"
+    dtype: "float32"
+    default: 1.0
+    clip: [0.0, 5.0]
+  - name: "log_review_count"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 12.0]
+  - name: "rating_norm"
+    dtype: "float32"
+    default: 0.8
+    clip: [0.0, 1.0]
+  - name: "price_log"
+    dtype: "float32"
+    default: 3.5
+    clip: [0.0, 10.0]
+  - name: "item_hist_ctr"
+    dtype: "float32"
+    default: 0.05
+    clip: [0.0, 1.0]
+  - name: "item_hist_cvr"
+    dtype: "float32"
+    default: 0.02
+    clip: [0.0, 1.0]
+  - name: "is_ad"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 1.0]
+  - name: "user_cat_affinity"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 1.0]
+  - name: "user_brand_affinity"
+    dtype: "float32"
+    default: 0.0
+    clip: [0.0, 1.0]
+  - name: "user_price_delta"
+    dtype: "float32"
+    default: 0.0
+    clip: [-3.0, 3.0]
+  - name: "seq_last3_cosine"
+    dtype: "float32"
+    default: 0.0
+    clip: [-1.0, 1.0]
+  - name: "agent_pref_match"
+    dtype: "float32"
+    default: 0.0
+    clip: [-1.0, 1.0]
+
+sequence_features:
+  history_len: 5
+  embedding_dim: 64
+
+targets:
+  relevance_label: "esci_gain" # E=3, S=2, C=1, I=0
+  ctr_label: "clicked"
+  cvr_label: "converted"

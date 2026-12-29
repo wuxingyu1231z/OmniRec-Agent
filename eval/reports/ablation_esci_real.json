@@ -1,0 +1,78 @@
+{
+  "dataset_meta": {
+    "mode": "esci",
+    "source": "amazon-esci:khanmu2003/amazon-shopping-queries-dataset (https://huggingface.co)",
+    "created_at_utc": "2026-12-29T02:50:54.850280+00:00",
+    "seed": 42,
+    "num_products": 48957,
+    "num_ad_products": 8816,
+    "num_users": 300,
+    "num_train_examples": 37944,
+    "num_test_examples": 12810,
+    "num_train_queries": 1875,
+    "num_test_queries": 625,
+    "esci_distribution_test": {
+      "E": 5515,
+      "S": 4679,
+      "I": 2165,
+      "C": 451
+    }
+  },
+  "evaluated_queries": 200,
+  "onnx_ctr_auc": 0.5764,
+  "onnx_ctr_gauc": 0.5591,
+  "ablation": {
+    "Exp1_BM25_Only": {
+      "num_queries": 200,
+      "recall_at_50": 0.6195,
+      "ndcg_at_10": 0.4914,
+      "mrr_at_10": 0.7252,
+      "ild_diversity": 0.4164,
+      "avg_page_ecpm": 0.0,
+      "p50_ms": 91.47,
+      "p95_ms": 174.41
+    },
+    "Exp2_Hybrid_RRF": {
+      "num_queries": 200,
+      "recall_at_50": 0.6195,
+      "ndcg_at_10": 0.4668,
+      "mrr_at_10": 0.7053,
+      "ild_diversity": 0.3989,
+      "avg_page_ecpm": 0.0,
+      "p50_ms": 95.26,
+      "p95_ms": 178.74
+    },
+    "Exp3_ONNX_Ranker": {
+      "num_queries": 200,
+      "recall_at_50": 0.6019,
+      "ndcg_at_10": 0.4306,
+      "mrr_at_10": 0.6856,
+      "ild_diversity": 0.4619,
+      "avg_page_ecpm": 0.0,
+      "p50_ms": 117.7,
+      "p95_ms": 206.07
+    },
+    "Exp4_Ads_MMR_Mixer": {
+      "num_queries": 200,
+      "recall_at_50": 0.6019,
+      "ndcg_at_10": 0.4113,
+      "mrr_at_10": 0.6829,
+      "ild_diversity": 0.4981,
+      "avg_page_ecpm": 428.87,
+      "p50_ms": 94.38,
+      "p95_ms": 103.84
+    },
+    "Exp5_Agent_Rewrite_Complex": {
+      "num_queries": 65,
+      "recall_at_50": 0.5757,
+      "ndcg_at_10": 0.3637,
+      "mrr_at_10": 0.6606,
+      "ild_diversity": 0.4662,
+      "avg_page_ecpm": 669.38,
+      "p50_ms": 130.02,
+      "p95_ms": 270.66,
+      "complex_no_rewrite_ndcg10": 0.3652,
+      "agent_rewrite_ndcg10_lift": -0.0015
+    }
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "workload_mix": "70% FastLane Head Search / 20% Personalized Feed / 10% SlowLane Agent (rule LLM mode)",
+  "levels": [
+    {
+      "concurrency": 20,
+      "total_requests": 300,
+      "errors": 0,
+      "error_rate": 0.0,
+      "wall_seconds": 2.846,
+      "throughput_qps": 105.4,
+      "overall_p50_ms": 148.35,
+      "overall_p95_ms": 353.81,
+      "overall_p99_ms": 408.74,
+      "fast_lane_p95_ms": 353.34,
+      "fast_lane_p99_ms": 353.87,
+      "slow_agent_p95_ms": 529.2,
+      "cache_hit_breakdown": {
+        "miss": 151,
+        "singleflight": 3,
+        "l1": 113
+      },
+      "effective_cache_plus_sf_hit_ratio": 0.4345,
+      "fallback_levels": {
+        "L0_FULL": 300
+      }
+    },
+    {
+      "concurrency": 60,
+      "total_requests": 300,
+      "errors": 0,
+      "error_rate": 0.0,
+      "wall_seconds": 2.736,
+      "throughput_qps": 109.66,
+      "overall_p50_ms": 480.0,
+      "overall_p95_ms": 995.73,
+      "overall_p99_ms": 1033.63,
+      "fast_lane_p95_ms": 610.9,
+      "fast_lane_p99_ms": 619.71,
+      "slow_agent_p95_ms": 1056.2,
+      "cache_hit_breakdown": {
+        "miss": 154,
+        "singleflight": 13,
+        "l1": 96
+      },
+      "effective_cache_plus_sf_hit_ratio": 0.4144,
+      "fallback_levels": {
+        "L0_FULL": 300
+      }
+    },
+    {
+      "concurrency": 120,
+      "total_requests": 300,
+      "errors": 0,
+      "error_rate": 0.0,
+      "wall_seconds": 2.609,
+      "throughput_qps": 114.98,
+      "overall_p50_ms": 776.87,
+      "overall_p95_ms": 1464.04,
+      "overall_p99_ms": 1841.35,
+      "fast_lane_p95_ms": 1124.08,
+      "fast_lane_p99_ms": 1132.6,
+      "slow_agent_p95_ms": 1841.81,
+      "cache_hit_breakdown": {
+        "miss": 142,
+        "singleflight": 42,
+        "l1": 83
+      },
+      "effective_cache_plus_sf_hit_ratio": 0.4682,
+      "fallback_levels": {
+        "L0_FULL": 300
+      }
+    }
+  ],
+  "final_ops_snapshot": {
+    "ready": true,
+    "breakers": {
+      "vector_recall": {
+        "name": "vector_recall",
+        "state": "closed",
+        "failure_rate": 0.0,
+        "sample_count": 20
+      },
+      "onnx_ranker": {
+        "name": "onnx_ranker",
+        "state": "closed",
+        "failure_rate": 0.0,
+        "sample_count": 20
+      },
+      "llm": {
+        "name": "llm",
+        "state": "closed",
+        "failure_rate": 0.0,
+        "sample_count": 20
+      },
+      "redis": {
+        "name": "redis",
+        "state": "closed",
+        "failure_rate": 0.0,
+        "sample_count": 20
+      }
+    },
+    "cache_stats": {
+      "l1_hits": 292,
+      "l2_hits": 0,
+      "singleflight_coalesced": 58,
+      "negative_hits": 0,
+      "misses": 551,
+      "l2_errors": 0
+    },
+    "chaos": {
+      "llm": {
+        "enabled": false,
+        "latency_ms": 0.0,
+        "error_rate": 0.0,
+        "force_error": false
+      },
+      "vector_recall": {
+        "enabled": false,
+        "latency_ms": 0.0,
+        "error_rate": 0.0,
+        "force_error": false
+      },
+      "onnx_ranker": {
+        "enabled": false,
+        "latency_ms": 0.0,
+        "error_rate": 0.0,
+        "force_error": false
+      },
+      "redis": {
+        "enabled": false,
+        "latency_ms": 0.0,
+        "error_rate": 0.0,
+        "force_error": false
+      },
+      "feature_store": {
+        "enabled": false,
+        "latency_ms": 0.0,
+        "error_rate": 0.0,
+        "force_error": false
+      }
+    }
+  }
+}

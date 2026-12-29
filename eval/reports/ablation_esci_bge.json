@@ -1,0 +1,80 @@
+{
+  "dataset_meta": {
+    "mode": "esci",
+    "source": "amazon-esci:khanmu2003/amazon-shopping-queries-dataset (https://huggingface.co)",
+    "created_at_utc": "2026-12-29T02:50:54.850280+00:00",
+    "seed": 42,
+    "num_products": 48957,
+    "num_ad_products": 8816,
+    "num_users": 300,
+    "num_train_examples": 37944,
+    "num_test_examples": 12810,
+    "num_train_queries": 1875,
+    "num_test_queries": 625,
+    "esci_distribution_test": {
+      "E": 5515,
+      "S": 4679,
+      "I": 2165,
+      "C": 451
+    }
+  },
+  "evaluated_queries": 200,
+  "onnx_ctr_auc": 0.5711,
+  "onnx_ctr_gauc": 0.5585,
+  "ablation": {
+    "Exp1_BM25_Only": {
+      "num_queries": 200,
+      "recall_at_50": 0.6195,
+      "ndcg_at_10": 0.4914,
+      "mrr_at_10": 0.7252,
+      "ild_diversity": 0.2562,
+      "avg_page_ecpm": 0.0,
+      "p50_ms": 87.73,
+      "p95_ms": 158.41
+    },
+    "Exp2_Hybrid_RRF": {
+      "num_queries": 200,
+      "recall_at_50": 0.7075,
+      "ndcg_at_10": 0.5517,
+      "mrr_at_10": 0.7839,
+      "ild_diversity": 0.2294,
+      "avg_page_ecpm": 0.0,
+      "p50_ms": 103.63,
+      "p95_ms": 185.22
+    },
+    "Exp3_ONNX_Ranker": {
+      "num_queries": 200,
+      "recall_at_50": 0.6764,
+      "ndcg_at_10": 0.5649,
+      "mrr_at_10": 0.7829,
+      "ild_diversity": 0.2334,
+      "avg_page_ecpm": 0.0,
+      "p50_ms": 122.25,
+      "p95_ms": 190.78
+    },
+    "Exp4_Ads_MMR_Mixer": {
+      "num_queries": 200,
+      "recall_at_50": 0.6788,
+      "ndcg_at_10": 0.4957,
+      "mrr_at_10": 0.7666,
+      "ild_diversity": 0.2616,
+      "avg_page_ecpm": 1932.75,
+      "p50_ms": 94.04,
+      "p95_ms": 99.68
+    },
+    "Exp5_Agent_Rewrite_Complex": {
+      "num_queries": 65,
+      "recall_at_50": 0.6614,
+      "ndcg_at_10": 0.5096,
+      "mrr_at_10": 0.7756,
+      "ild_diversity": 0.2203,
+      "avg_page_ecpm": 0.0,
+      "p50_ms": 15.93,
+      "p95_ms": 191.4,
+      "complex_bm25_ndcg10": 0.4615,
+      "complex_no_rewrite_ndcg10": 0.5233,
+      "agent_rewrite_ndcg10_lift": -0.0137,
+      "agent_ndcg10_lift_over_bm25": 0.0481
+    }
+  }
+}
