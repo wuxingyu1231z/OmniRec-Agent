@@ -20,3 +20,6 @@ eval/reports/*.html
 dist/
 build/
 *.egg-info/
+eval/heuristic_ranker/runs/next_prompt.md
+eval/heuristic_ranker/runs/*.jsonl
+eval/heuristic_ranker/runs/*_eval.json

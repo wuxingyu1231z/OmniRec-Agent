@@ -236,6 +236,8 @@ class SearchRecMixer:
             hist_emb=hist_emb,
             hist_mask=hist_mask,
             timeout_ms=self.settings.sla.scorer_timeout_ms,
+            query=queries[0],
+            candidates=filtered,
         )
         score_ms = (time.perf_counter() - t_s) * 1000.0
         if used_lite:
