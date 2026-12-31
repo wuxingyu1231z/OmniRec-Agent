@@ -15,6 +15,7 @@ import json
 import os
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from eval.heuristic_ranker.evaluate import evaluate_snapshot
@@ -82,6 +83,26 @@ def _call_openai(prompt: str, model: str) -> tuple[str, str]:
     return proposal, code_m.group(1).strip() + "\n"
 
 
+def evaluate_proposal(target, current, proposal, fit, dev, best_ndcg, best_gp, min_delta):
+    """Stage changes on the same filesystem. This protects publication, not code execution."""
+    with TemporaryDirectory(dir=target.parent) as staging:
+        candidate = Path(staging) / "candidate.py"
+        candidate.write_text(proposal, encoding="utf-8")
+        gate = run_all_gates(candidate)
+        if not gate["passed"]:
+            return gate, None, None, False
+        fit_res = evaluate_snapshot(fit, code_path=candidate)
+        dev_res = evaluate_snapshot(dev, code_path=candidate)
+        metrics = dev_res["methods"]["hl"]
+        accepted = (metrics["ndcg10"] >= best_ndcg + min_delta
+                    and metrics["gp_ndcg10"] >= best_gp - 5e-4)
+        if accepted:
+            if target.read_text(encoding="utf-8") != current:
+                raise RuntimeError("Ranker changed during evaluation. Refusing to overwrite it.")
+            candidate.replace(target)
+        return gate, fit_res, dev_res, accepted
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot-dir", type=Path, default=PROJECT_ROOT / "data" / "week1" / "hl_snapshots")
@@ -127,10 +148,10 @@ def main() -> None:
         prompt = _build_user_prompt(best_code, diag, fit_res, dev_res)
         proposal, new_code = _call_openai(prompt, model=args.model)
 
-        args.code.write_text(new_code, encoding="utf-8")
-        gate = run_all_gates(args.code)
+        gate, cand_fit, cand_dev, accepted = evaluate_proposal(
+            args.code, best_code, new_code, fit_snap, dev_snap, best_dev_ndcg, best_dev_gp, args.min_delta
+        )
         if not gate["passed"]:
-            args.code.write_text(best_code, encoding="utf-8")
             rec = {"step": step, "accepted": False, "status": "gate_failed", "gate": gate, "proposal": proposal}
             history.append(rec)
             with hist_file.open("a", encoding="utf-8") as f:
@@ -138,11 +159,8 @@ def main() -> None:
             print(f"[step {step}] REJECTED by gate: {proposal}")
             continue
 
-        cand_fit = evaluate_snapshot(fit_snap, code_path=args.code)
-        cand_dev = evaluate_snapshot(dev_snap, code_path=args.code)
         dev_ndcg = cand_dev["methods"]["hl"]["ndcg10"]
         dev_gp = cand_dev["methods"]["hl"]["gp_ndcg10"]
-        accepted = (dev_ndcg >= best_dev_ndcg + args.min_delta) and (dev_gp >= best_dev_gp - 5e-4)
 
         if accepted:
             best_code = new_code
@@ -151,7 +169,6 @@ def main() -> None:
             (RUNS_DIR / f"step_{step:02d}_accepted.py").write_text(best_code, encoding="utf-8")
             print(f"[step {step}] ACCEPTED dev_ndcg10={dev_ndcg:.5f} dev_gp={dev_gp:.5f} | {proposal}")
         else:
-            args.code.write_text(best_code, encoding="utf-8")
             print(f"[step {step}] REJECTED dev_ndcg10={dev_ndcg:.5f} (best={best_dev_ndcg:.5f}) | {proposal}")
 
         rec = {

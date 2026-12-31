@@ -12,7 +12,7 @@ from offline.build_indices import build_all_indices
 from offline.data_pipeline import _enrich_products_df, simulate_interactions
 
 
-def prepare(source: Path, target: Path, size: int, seed: int) -> None:
+def prepare(source: Path, target: Path, size: int, seed: int, exclude: list[Path] | None = None) -> None:
     src, dst = source / "processed", target / "processed"
     if dst.exists():
         raise FileExistsError(f"Use a new evaluation directory. Already present: {dst}")
@@ -22,7 +22,8 @@ def prepare(source: Path, target: Path, size: int, seed: int) -> None:
         raise ValueError("Expected one cached ESCI snapshot under raw_hf")
     train = pd.read_parquet(src / "examples_train.parquet")
     old = pd.read_parquet(src / "examples_test.parquet")
-    used = pd.concat([train, old])
+    previous = [old] + [pd.read_parquet(path, columns=["query_id", "query"]) for path in exclude or []]
+    used = pd.concat([train, *previous], ignore_index=True)
     cols = ["example_id", "query_id", "query", "product_id", "product_locale", "esci_label", "split"]
     pool = pd.read_parquet(files[0], columns=cols, filters=[
         ("product_locale", "=", "us"), ("small_version", "=", 1), ("split", "=", "test")])
@@ -54,7 +55,7 @@ def prepare(source: Path, target: Path, size: int, seed: int) -> None:
     labeled.to_parquet(dst / "examples_test.parquet", index=False)
     meta = dict(mode="esci", snapshot=files[0].parent.name, seed=seed, num_products=len(products),
                 num_train_queries=train.query_id.nunique(), num_test_queries=len(chosen),
-                excluded_test_queries=old.query_id.nunique(), synthetic_behavior=True,
+                excluded_test_queries=pd.concat(previous).query_id.nunique(), synthetic_behavior=True,
                 split="fresh official US small test excluding previous IDs and normalized queries")
     (dst / "dataset_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(meta, flush=True)
@@ -67,5 +68,6 @@ if __name__ == "__main__":
     parser.add_argument("--target", type=Path, default=Path("data/week1"))
     parser.add_argument("--size", type=int, default=625)
     parser.add_argument("--seed", type=int, default=20261229)
+    parser.add_argument("--exclude", type=Path, action="append", help="Additional previously seen query parquet")
     args = parser.parse_args()
-    prepare(args.source, args.target, args.size, args.seed)
+    prepare(args.source, args.target, args.size, args.seed, args.exclude)

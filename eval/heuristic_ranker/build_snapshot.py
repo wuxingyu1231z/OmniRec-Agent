@@ -24,6 +24,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _load_split_ids(data_dir: Path, splits_path: Path | None) -> dict[str, set[int]]:
+    if splits_path is not None and not splits_path.is_file():
+        raise FileNotFoundError(splits_path)
     candidates = [
         splits_path,
         data_dir / "models" / "splits.json",
@@ -173,6 +175,10 @@ async def build_snapshots(
         raise ValueError("Query ID leakage detected between train and test!")
 
     split_ids = _load_split_ids(data_dir, splits_path)
+    if split_ids and {"fit", "dev"}.intersection(requested_splits):
+        fit, dev = split_ids.get("fit", set()), split_ids.get("dev", set())
+        if not fit or not dev or fit & dev or fit | dev != set(train_df["query_id"]):
+            raise ValueError("Expected complete, disjoint fit/dev query IDs for this dataset")
     if "fit" in split_ids and "dev" in split_ids:
         fit_df = train_df[train_df["query_id"].isin(split_ids["fit"])]
         dev_df = train_df[train_df["query_id"].isin(split_ids["dev"])]

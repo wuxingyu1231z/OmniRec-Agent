@@ -43,6 +43,8 @@ _ACCESSORY_NOUNS = (
     "adapter", "sleeve", "shell", "skin", "mount", "holder", "strap",
     "screen protector", "power supply", "lens", "decal", "sticker",
 )
+# Preserve the original space-prefix match, including plural forms like "cases".
+_ACC_TITLE_RE = re.compile(" (?:" + "|".join(map(re.escape, _ACCESSORY_NOUNS)) + ")")
 _COMPAT_PHRASES = ("compatible with", "compatible for", "replacement for", "fits for")
 
 
@@ -146,7 +148,7 @@ def score_candidates(
 
         if not q_wants_acc:
             has_compat = any(p in title_l for p in _COMPAT_PHRASES) or title_l.startswith("for ")
-            has_acc_noun = any(f" {w}" in f" {title_l}" for w in _ACCESSORY_NOUNS)
+            has_acc_noun = _ACC_TITLE_RE.search(" " + title_l) is not None
             if has_compat and has_acc_noun:
                 acc_flag[i] = 1.0
             elif has_compat or has_acc_noun:

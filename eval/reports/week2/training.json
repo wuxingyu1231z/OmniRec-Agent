@@ -1,0 +1,115 @@
+{
+  "backbone": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+  "device": "cuda",
+  "seed": 42,
+  "fit": 1500,
+  "dev": 375,
+  "dev_metrics": {
+    "query": "dense Recall@50",
+    "cross": "judged NDCG@10"
+  },
+  "base_recall50": 0.6654241631640181,
+  "mining": {
+    "pairs": 2850,
+    "queries": 827,
+    "different": 1737,
+    "random_cos": 0.6247114641624585,
+    "hard_cos": 0.6673801293080314,
+    "random_bm25": 10.199352068974918,
+    "hard_bm25": 14.591804297970153
+  },
+  "random": {
+    "epochs": [
+      {
+        "epoch": 1,
+        "loss": 0.6453534437550439,
+        "dev": 0.6605024043314436,
+        "seconds": 2.31
+      },
+      {
+        "epoch": 2,
+        "loss": 0.5840069711208343,
+        "dev": 0.6533600421438827,
+        "seconds": 2.01
+      },
+      {
+        "epoch": 3,
+        "loss": 0.5374572190973493,
+        "dev": 0.6412053071068532,
+        "seconds": 1.91
+      }
+    ],
+    "selected_epoch": 1
+  },
+  "hard": {
+    "epochs": [
+      {
+        "epoch": 1,
+        "loss": 1.0265572230021158,
+        "dev": 0.6540928275240625,
+        "seconds": 2.04
+      },
+      {
+        "epoch": 2,
+        "loss": 0.8653848343425327,
+        "dev": 0.6121516400020961,
+        "seconds": 1.83
+      },
+      {
+        "epoch": 3,
+        "loss": 0.7368867132398818,
+        "dev": 0.5014115439354627,
+        "seconds": 1.82
+      }
+    ],
+    "selected_epoch": 1
+  },
+  "mixed": {
+    "queries": 1500,
+    "epochs": [
+      {
+        "epoch": 1,
+        "loss": 1.2022845099369686,
+        "dev": 0.6622578154607586,
+        "seconds": 1.35
+      },
+      {
+        "epoch": 2,
+        "loss": 1.155975726743539,
+        "dev": 0.662571744508974,
+        "seconds": 1.39
+      },
+      {
+        "epoch": 3,
+        "loss": 1.148373397688071,
+        "dev": 0.6621058318594134,
+        "seconds": 1.22
+      }
+    ],
+    "selected_epoch": 2
+  },
+  "cross_groups": 1500,
+  "cross": {
+    "epochs": [
+      {
+        "epoch": 1,
+        "loss": 0.6891849827766419,
+        "dev": 0.7233085543107386,
+        "seconds": 10.77
+      },
+      {
+        "epoch": 2,
+        "loss": 0.6669623513221741,
+        "dev": 0.7454710485610064,
+        "seconds": 11.32
+      },
+      {
+        "epoch": 3,
+        "loss": 0.6449762382507325,
+        "dev": 0.7513295043150847,
+        "seconds": 10.73
+      }
+    ],
+    "selected_epoch": 3
+  }
+}
